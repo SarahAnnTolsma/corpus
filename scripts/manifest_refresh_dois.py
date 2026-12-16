@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: manifest refresh-dois | DOI-only refresh from the bib
+# corpus-command: manifest refresh-dois | update only the DOIs from the bib, nothing else
 """
 Surgical DOI refresh: pull new DOIs from references.bib into manifest.json
 without disturbing acquisition/conversion state.

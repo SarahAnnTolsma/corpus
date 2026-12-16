@@ -4,11 +4,18 @@
 #
 #   scripts/bootstrap.sh            venv, .env scaffold, search index
 #   scripts/bootstrap.sh --hooks    also enable the tracked git hooks
+#   scripts/bootstrap.sh --link     also put a `corpus` command on your PATH
 #
 # --hooks sets core.hooksPath to .githooks/: pre-commit refuses secrets,
 # pre-push refuses github.com when `git config archive.private true`, and
 # post-merge re-runs scripts/index.py after a pull that changed markdown.
 # That last one runs code from whatever was merged, so it is opt-in.
+#
+# --link writes a small `corpus` wrapper into $CORPUS_BIN (default
+# ~/.local/bin). Run inside a corpus checkout, it runs that checkout's
+# .runtime/venv/bin/corpus; anywhere else (the data repository, your home
+# folder) it runs this checkout's. It never replaces a `corpus` file it did
+# not write.
 #
 # PYTHON picks the interpreter (default: the first of python3.13, python3.12,
 # python3.11, python3 that is 3.11 or newer).
@@ -18,9 +25,11 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
 HOOKS=0
+LINK=0
 for arg in "$@"; do
   case "$arg" in
     --hooks) HOOKS=1 ;;
+    --link) LINK=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -87,19 +96,73 @@ else
   say "Git hooks not enabled (re-run with --hooks to enable .githooks/)"
 fi
 
-cat <<'EOF'
+# 6. A `corpus` command on PATH (opt-in).
+MARK="# Written by the corpus scripts/bootstrap.sh --link."
+C=./.runtime/venv/bin/corpus
+if [ "$LINK" = 1 ]; then
+  BIN="${CORPUS_BIN:-$HOME/.local/bin}"
+  TARGET="$BIN/corpus"
+  case "$ROOT" in
+    *\'*) echo "ERROR: --link cannot write a wrapper for a path containing a single quote: $ROOT" >&2; exit 2 ;;
+  esac
+  if [ -e "$TARGET" ] && ! grep -qF "$MARK" "$TARGET" 2>/dev/null; then
+    echo "ERROR: $TARGET exists and was not written by --link; leaving it alone" >&2
+    echo "       (set CORPUS_BIN to another folder on your PATH)" >&2
+    exit 2
+  fi
+  say "Writing the corpus command to $TARGET"
+  mkdir -p "$BIN"
+  cat > "$TARGET.tmp" <<EOF
+#!/bin/sh
+$MARK
+# Inside a corpus checkout, run that checkout's corpus; elsewhere, the one
+# in $ROOT.
+d=\$(pwd -P)
+while :; do
+  if [ -f "\$d/src/corpus/cli.py" ]; then
+    if [ -x "\$d/.runtime/venv/bin/corpus" ]; then
+      exec "\$d/.runtime/venv/bin/corpus" "\$@"
+    fi
+    echo "corpus: \$d has no .runtime/venv yet: run scripts/bootstrap.sh there" >&2
+    exit 2
+  fi
+  [ "\$d" = / ] && break
+  d=\$(dirname "\$d")
+done
+exec '$ROOT/.runtime/venv/bin/corpus' "\$@"
+EOF
+  chmod 755 "$TARGET.tmp"
+  mv "$TARGET.tmp" "$TARGET"
+  case ":$PATH:" in
+    *":$BIN:"*)
+      found="$(command -v corpus || true)"
+      if [ "$found" != "$TARGET" ]; then
+        echo "NOTE: \`corpus\` on your PATH is $found, which comes before $TARGET" >&2
+      else
+        C=corpus
+      fi ;;
+    *)
+      echo "NOTE: $BIN is not on your PATH. Add it, for example in ~/.zshrc or ~/.bashrc:" >&2
+      echo "      export PATH=\"$BIN:\$PATH\"" >&2 ;;
+  esac
+fi
+
+cat <<EOF
 
 >>> Bootstrap complete.
 
 Next steps:
 
-  ./.runtime/venv/bin/corpus                      # list the commands
-  ./.runtime/venv/bin/corpus manifest refresh     # create/refresh manifest.json from the bib (safe to re-run)
-  ./.runtime/venv/bin/corpus status               # what is held and what is missing
-  ./.runtime/venv/bin/corpus search 'Hylaeosaurus'
+  $C                      # list the commands
+  $C manifest refresh     # create/refresh manifest.json from the bib (safe to re-run)
+  $C status               # what is held and what is missing
+  $C search 'Hylaeosaurus'
 
   # Optional: the Biodiversity Heritage Library tier (old, public-domain scans;
   # 92 MB download, 0.55 GB index):
-  ./.runtime/venv/bin/corpus bhl setup && ./.runtime/venv/bin/corpus bhl index
-
+  $C bhl setup && $C bhl index
 EOF
+if [ "$LINK" = 0 ]; then
+  echo
+  echo "  (re-run with --link to type \`corpus\` instead of $C)"
+fi

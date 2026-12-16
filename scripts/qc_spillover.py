@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: qc spillover | markdown holding neighbouring articles
+# corpus-command: qc spillover | flag markdown that holds neighbouring articles as well as the paper
 """Flag markdown that holds more than one work (neighbouring-article spillover).
 
 A PDF cut out of a larger volume carries whatever else was printed on its

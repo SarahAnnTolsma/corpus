@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: clean frontmatter | publisher cover boilerplate
+# corpus-command: clean frontmatter | remove publisher and aggregator cover pages (T&F, BioOne, JSTOR, ...) before the paper
 """Strip journal/aggregator front-matter boilerplate from markdown/*.md.
 
 The target is the "relatively useless" cover/terms text that PDF exporters

@@ -41,6 +41,7 @@ something durable (a gotcha, a decision), add it to the matching file.
 
 ```bash
 ./scripts/bootstrap.sh --hooks      # venv in .runtime/venv, .env from .env.example, index, hooks
+                                    # (--link also puts a `corpus` command on your PATH)
 ./.runtime/venv/bin/corpus manifest refresh    # fill manifest.json from the bib (safe to re-run)
 ```
 

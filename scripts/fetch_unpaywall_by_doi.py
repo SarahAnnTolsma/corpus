@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: fetch unpaywall-by-doi | Unpaywall for a key/DOI list
+# corpus-command: fetch unpaywall-by-doi | Unpaywall for a list of keys and DOIs not yet in the manifest
 """
 Tier 1 acquisition by explicit DOI, for keys not in the manifest yet.
 

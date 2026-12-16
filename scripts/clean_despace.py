@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: clean despace | rejoin OCR word splits
+# corpus-command: clean despace | rejoin words a scan's OCR split in two (numerou s -> numerous)
 """Mechanical de-spacing of marker OCR word-splits (dictionary-gated).
 
 Scanned pre-2000 reprints run through marker keep the scan's embedded OCR text
@@ -35,6 +35,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from corpus.config import MD_DIR
 from corpus.keys import key_arg
 from corpus.words import WORDS as _WORDS, wordlist_path
 from corpus.pages import write_markdown
@@ -202,7 +203,7 @@ def main():
     ap.add_argument("--top", action="store_true", help="print the top merges")
     args = ap.parse_args()
 
-    path = Path(args.path) if args.path else Path("markdown") / f"{args.key}.md"
+    path = Path(args.path) if args.path else MD_DIR / f"{args.key}.md"
     if not path.exists():
         sys.exit(f"not found: {path}")
     src = path.read_text(encoding="utf-8")

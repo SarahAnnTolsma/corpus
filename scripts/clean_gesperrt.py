@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: clean gesperrt | rejoin letterspaced emphasis
+# corpus-command: clean gesperrt | rejoin letterspaced (gesperrt) emphasis: H o l o t y p e -> Holotype
 """Rejoin letterspaced (German *gesperrt*) emphasis in OCR'd markdown.
 
 German-language palaeo journals — Neues Jahrbuch, Palaeontographica,

@@ -31,11 +31,19 @@ mkdir open-paleo && cd open-paleo
 git clone https://github.com/open-paleo/data.git                    # optional, see below
 git clone https://github.com/open-paleo/corpus.git
 cd corpus
-./scripts/bootstrap.sh --hooks      # venv, .env from .env.example, search index, git hooks
-$EDITOR .env                        # UNPAYWALL_EMAIL, ANTHROPIC_API_KEY
-./.runtime/venv/bin/corpus manifest refresh    # one manifest entry per bib key
-./.runtime/venv/bin/corpus status
+./scripts/bootstrap.sh --hooks --link   # venv, .env from .env.example, search index,
+                                        # git hooks, and a `corpus` command on your PATH
+$EDITOR .env                            # UNPAYWALL_EMAIL, ANTHROPIC_API_KEY
+corpus manifest refresh                 # one manifest entry per bib key
+corpus status
 ```
+
+`--link` writes a small `corpus` script into `~/.local/bin` (or `$CORPUS_BIN`),
+and tells you if that folder is not on your PATH. Run inside a corpus
+checkout, it runs that checkout's commands; anywhere else, the checkout that
+installed it. It never replaces a `corpus` file it did not write. Without
+`--link`, run `./.runtime/venv/bin/corpus` from the checkout, or
+`source .runtime/venv/bin/activate` to have `corpus` in that shell.
 
 The bibliography comes from `CORPUS_BIB_SOURCE` in `.env`:
 
@@ -86,8 +94,164 @@ So the data repository clone is optional: without it, the bib comes from
    translation and its original. It needs the `web` extra, which
    `bootstrap.sh` installs.
 
-`corpus` with no arguments lists every command. Each one is a script in
-`scripts/` and takes `--help`.
+## Commands
+
+`corpus` with no arguments prints this list; every command takes `--help`
+for its options. Each command is a script in `scripts/`, and
+`corpus run SCRIPT` runs any script by its file name.
+
+<!-- commands: written by `corpus help --markdown`; change a summary in its script -->
+
+### Manifest and status
+
+| Command | What it does |
+|---|---|
+| `corpus manifest refresh` | merge the bib (and genus/clade labels) into the manifest |
+| `corpus manifest refresh-dois` | update only the DOIs from the bib, nothing else |
+| `corpus status` | held / converted / indexed / missing counts (--missing lists, --markdown as a file) |
+| `corpus annotate` | tag manifest entries (Closed access, In book, ...), by key or from the missing list |
+
+### Fetch papers
+
+| Command | What it does |
+|---|---|
+| `corpus fetch oa-direct` | PDFs by DOI from the publisher's landing page (its citation_pdf_url) |
+| `corpus fetch pmc` | PMC Open Access subset (NCBI dataset) by DOI |
+| `corpus fetch retry-unpaywall` | retry Unpaywall download failures, keeping what the URL served |
+| `corpus fetch unpaywall` | open-access PDFs by DOI via Unpaywall |
+| `corpus fetch unpaywall-by-doi` | Unpaywall for a list of keys and DOIs not yet in the manifest |
+| `corpus bhl fetch` | page images of accepted BHL matches -> pdfs/{key}.pdf |
+| `corpus bhl index` | build the BHL SQLite index |
+| `corpus bhl item-match` | retry BHL volume matching on its own |
+| `corpus bhl match` | match missing keys to BHL articles or volumes (prints a review table) |
+| `corpus bhl setup` | download the BHL data dumps |
+| `corpus bhl stitch` | stitch BHL page images into PDFs |
+
+### Intake
+
+| Command | What it does |
+|---|---|
+| `corpus intake acquire` | record dropped PDFs as acquired |
+| `corpus intake discover` | what is pending in pdfs/, with path hints |
+| `corpus intake qc` | flag stubs, image-only and dropped pages in a converted batch, by text per page |
+
+### Prepare PDFs
+
+| Command | What it does |
+|---|---|
+| `corpus pdf append-pages` | append pages from a source PDF |
+| `corpus pdf compress` | re-render an oversized scan to JPEG (drops text) |
+| `corpus pdf extract-pages` | cut a PDF down to a page range, in place |
+| `corpus pdf images` | embedded figures of --key K -> pdf_images/K/ |
+| `corpus pdf photocopier` | stitch phone photos of a volume |
+| `corpus pdf stitch` | source_images/{key}/ -> pdfs/{key}.pdf |
+
+### Convert to Markdown
+
+| Command | What it does |
+|---|---|
+| `corpus convert doc` | .doc/.docx -> markdown |
+| `corpus convert marker` | PDF -> markdown via marker (text layer) |
+| `corpus convert poster` | vision OCR of a single-canvas poster |
+| `corpus convert recover` | re-OCR content-filter-blocked pages, cut only on whitespace |
+| `corpus convert retranslate` | translate again only the pages of a translated paper whose original changed |
+| `corpus convert sheet` | spreadsheet supplement (.xls/.xlsx) -> markdown, chart sheets also as page images |
+| `corpus convert spread` | vision OCR of two-page spreads |
+| `corpus convert translate` | translate non-English markdown |
+| `corpus convert vision` | PDF -> markdown via Claude vision OCR |
+
+### Repair from the PDF's text layer
+
+| Command | What it does |
+|---|---|
+| `corpus repair all` | the repairs dash to fused_calls below, in one pass per paper |
+| `corpus repair dash` | en and em dashes that Elsevier's dash subset decodes as letters |
+| `corpus repair symbols` | glyphs a PDF's text layer drops as control characters |
+| `corpus repair symbol_letters` | symbols a font's text layer extracts as an ordinary character |
+| `corpus repair accents` | accents Elsevier's companion font separates from their letter |
+| `corpus repair diaeresis` | umlauts a PDF font extracts as "€" (the diaeresis glyph) |
+| `corpus repair ref_links` | letters marker's reference links took off the preceding word |
+| `corpus repair fused_calls` | reference-call digits marker fused onto the preceding word |
+| `corpus repair control_glyphs` | glyphs a broken ToUnicode map turned into control characters (needs a map per paper) |
+| `corpus repair cjk` | correct CJK vision misreads from a born-digital text layer |
+| `corpus repair gutter-numbers` | remove a manuscript's line numbers, matched to the PDF's |
+| `corpus repair matrix-rows` | correct character-matrix rows of a page from the PDF's born-digital text layer |
+| `corpus repair page-breaks` | split paragraphs marker filed wholly under the page they end on |
+| `corpus repair page-markers` | add page markers to a conversion that has none |
+| `corpus repair table-pages` | replace pages whose tables are wrongly converted with a vision read |
+| `corpus repair tables-batch` | judge every table of a list of papers and repair the damaged pages, within a budget |
+
+### Clean the Markdown
+
+| Command | What it does |
+|---|---|
+| `corpus clean cjk-spaces` | remove spaces marker left at line breaks inside Chinese/Japanese text |
+| `corpus clean coordinates` | apply verified °/′/″ repairs to locality coordinates; --audit finds suspects |
+| `corpus clean despace` | rejoin words a scan's OCR split in two (numerou s -> numerous) |
+| `corpus clean diacritics` | fold stray spacing accents into their letters (Osmo´lska -> Osmólska) |
+| `corpus clean frontmatter` | remove publisher and aggregator cover pages (T&F, BioOne, JSTOR, ...) before the paper |
+| `corpus clean gesperrt` | rejoin letterspaced (gesperrt) emphasis: H o l o t y p e -> Holotype |
+| `corpus clean glued-words` | re-insert spaces a text layer never emitted ("KaiparowitsFormation") |
+| `corpus clean gutter-tables` | unwrap line-number gutter tables in accepted manuscripts |
+| `corpus clean ligature-codes` | fi/fl ligatures and en dashes a text layer reads as ®, ¯ and ± |
+| `corpus clean ligature-spaces` | rejoin words a text layer splits after an fi/fl ligature ("defi ned") |
+| `corpus clean ligatures` | restore f- and Th-ligatures a text layer dropped |
+| `corpus clean padded-tables` | trim whitespace-padded table cells |
+| `corpus clean running-heads` | remove running heads and feet repeated on every page (review the list it prints) |
+| `corpus clean spillover` | cut neighbouring articles out of a Nature/Science reprint's markdown |
+| `corpus clean transposed-accents` | accents a text layer carries as a separate mark beside the letter (Neuque´n, Mus´eum) |
+
+### Check quality
+
+| Command | What it does |
+|---|---|
+| `corpus qc control-glyphs` | find what glyph a broken font's control codes draw (for repair control_glyphs) |
+| `corpus qc garbage` | score markdown for ASCII-looking OCR garbage (Ankylo8aurus, Ornlthlschia) |
+| `corpus qc gutter` | marker conversions of line-numbered manuscripts that lost lines |
+| `corpus qc languages` | find papers whose text is not in English (writes TRANSLATION_AUDIT.md) |
+| `corpus qc quotes` | check quotations in a findings write-up against the markdown they cite |
+| `corpus qc scan` | flag conversions that need vision OCR: private-use garbage, CJK text, image-only stubs |
+| `corpus qc specimen-ids` | read accession numbers inked on specimens in figure photos (vision) |
+| `corpus qc spillover` | flag markdown that holds neighbouring articles as well as the paper |
+| `corpus qc symbol-glyphs` | find coordinate symbols a text layer hands back as the wrong character |
+| `corpus qc tables` | signs that a markdown table is not the table on the page |
+| `corpus qc textlayer` | compare a vision conversion with the PDF's own text layer: dropped passages, misreads |
+| `corpus qc translations` | translations that lost content (short or cut-off chunks, model artefacts) |
+| `corpus report outstanding` | conversion work still owed: unchecked tables, unresolved pages, held and scan-layer papers |
+
+### Search and read
+
+| Command | What it does |
+|---|---|
+| `corpus index` | build/refresh the FTS5 search index |
+| `corpus search` | query the search index |
+| `corpus web` | search, read and check papers in a browser (127.0.0.1) |
+| `corpus find` | reading list: which papers print the given names, with passages and pages |
+| `corpus lookup` | which paper is this: by DOI, or by a reference-list entry |
+| `corpus page image` | render PDF page --page N of --key K to an image, print its path |
+| `corpus page printed` | the page number a paper prints on PDF page --page N of --key K |
+| `corpus quote check` | are these quotes verbatim in paper --key K, and on which page |
+| `corpus supplements` | which papers mention supplementary material, and which supplements are held for them |
+
+### Whole-paper reading
+
+| Command | What it does |
+|---|---|
+| `corpus extract cited-by` | stored extractions whose statements cite a given paper |
+| `corpus extract evict` | mark an extraction as evicted: its statements are never returned again |
+| `corpus extract find` | every current extraction for a question and subject, across all papers |
+| `corpus extract recheck` | check stored extractions' quotes and reference entries again, with no model call |
+| `corpus extract run` | read a paper whole for one question and subject; store the extraction |
+| `corpus extract show` | print one stored extraction of --key K, or list the paper's extractions |
+| `corpus extract strike` | mark one statement of an extraction as struck, and remember its quote |
+
+### Other
+
+| Command | What it does |
+|---|---|
+| `corpus run SCRIPT` | any script in scripts/ by file name (.py optional): `corpus run SCRIPT [args]` |
+
+<!-- /commands -->
 
 ## How the data repository uses it
 

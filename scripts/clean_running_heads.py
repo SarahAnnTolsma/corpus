@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# corpus-command: clean running-heads | repeated per-page heads and feet
+# corpus-command: clean running-heads | remove running heads and feet repeated on every page (review the list it prints)
 """Remove per-page running heads/feet that survive vision OCR.
 
 Why this exists
