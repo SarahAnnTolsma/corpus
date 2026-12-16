@@ -4,6 +4,8 @@
     corpus status --missing            plus one line per missing key
     corpus status --missing --has-doi  only what the fetchers can try
     corpus status --genus Iguanodon    restrict everything to keys a genus cites
+    corpus status --missing --markdown the missing list as Markdown, by decade and
+                                       venue, with each key's tags (corpus annotate)
 
 "Held" and "converted" are read from disk (pdfs/{key}.pdf, a non-empty
 markdown/{key}.md), not from manifest.acquisition, whose source field also
@@ -18,6 +20,7 @@ import sqlite3
 import sys
 from collections import Counter
 
+from corpus import annotations
 from corpus.config import DB, MD_DIR, PDF_DIR
 from corpus.keys import keys_in
 from corpus.manifest import acquisition, conversion, load as manifest_load
@@ -43,6 +46,18 @@ def _indexed() -> set[str] | None:
         return None
 
 
+def held_keys() -> set[str]:
+    """Keys with a PDF or a converted (non-empty) markdown on disk."""
+    return _on_disk(PDF_DIR, ".pdf") | _on_disk(MD_DIR, ".md", nonempty=True)
+
+
+def missing_keys(manifest: dict, keys=None, held: set[str] | None = None) -> list[str]:
+    """Sorted keys (of `keys`, default all) in the bib with neither."""
+    held = held_keys() if held is None else held
+    return sorted(k for k in (manifest if keys is None else keys)
+                  if manifest[k].get("in_bib") and k not in held)
+
+
 def _label(entry: dict, width: int = 70) -> str:
     cit = entry.get("citation") or {}
     author = (cit.get("author") or "").split(" and ")[0].split(",")[0]
@@ -62,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     doi.add_argument("--has-doi", action="store_true", help="only keys with a DOI")
     doi.add_argument("--no-doi", action="store_true", help="only keys without a DOI")
     ap.add_argument("--limit", type=int, default=0, help="list at most N missing keys")
+    ap.add_argument("--markdown", action="store_true",
+                    help="with --missing: print only the list, as Markdown with each key's "
+                         "tags (save it to a file and use `corpus annotate --sync FILE`)")
     args = ap.parse_args(argv)
 
     manifest = manifest_load(track=False)
@@ -86,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     pdfs, mds = _on_disk(PDF_DIR, ".pdf") & keys, _on_disk(MD_DIR, ".md", nonempty=True) & keys
     indexed = _indexed()
     in_bib = {k for k in keys if manifest[k].get("in_bib")}
-    missing = sorted(k for k in in_bib if k not in pdfs and k not in mds)
+    missing = missing_keys(manifest, in_bib, pdfs | mds)
     no_md = [k for k in keys if k in pdfs and k not in mds]
     skipped = sorted(k for k in no_md if conversion(manifest[k]).get("skipped"))
     pending = sorted(k for k in no_md if not conversion(manifest[k]).get("skipped"))
@@ -98,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
 
     scope = [f"genus {g}" for g in args.genus] + [f"clade {c}" for c in args.clade]
     scope += ["with a DOI"] if args.has_doi else ["without a DOI"] if args.no_doi else []
+    if args.markdown:
+        if not args.missing:
+            ap.error("--markdown goes with --missing")
+        shown = missing[:args.limit] if args.limit else missing
+        sys.stdout.write(annotations.render(manifest, shown, scope=", ".join(scope)))
+        return 0
     print(f"Corpus status{' (' + ', '.join(scope) + ')' if scope else ''}")
     print(f"  bib entries        {len(in_bib):6d}"
           + (f"   (+{len(keys) - len(in_bib)} not in the bib)" if len(keys) > len(in_bib) else ""))
@@ -126,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         print()
         for k in shown:
             e = manifest[k]
-            tags = "".join(f"({a}) " for a in e.get("annotations") or [])
+            tags = "".join(f"({a}) " for a in annotations.tags(e))
             print(f"  {k:<28} {str(e.get('year') or ''):>4}  {tags}{_label(e)}"
                   + (f"  doi:{e['doi']}" if e.get("doi") else ""))
         if len(shown) < len(missing):
