@@ -53,7 +53,11 @@ So the data repository clone is optional: without it, the bib comes from
 
 1. **See what is missing.** `corpus status --missing` lists the bib entries
    you don't hold yet; `--genus Iguanodon`, `--clade Ornithopoda` and
-   `--has-doi` narrow it.
+   `--has-doi` narrow it. To keep notes on the hunt, tag papers with
+   `corpus annotate KEY "Closed access"`, or keep the list as a file you
+   edit: `corpus annotate --sync MISSING.md` writes it, and the same command,
+   run after you add or remove `(tags)` in front of keys, saves them to the
+   manifest and writes the file again.
 2. **Fetch what is open access.** `corpus fetch unpaywall` tries every
    missing key with a DOI; `corpus fetch pmc` then tries the PMC Open Access
    subset (many open-access journals whose own sites refuse scripted

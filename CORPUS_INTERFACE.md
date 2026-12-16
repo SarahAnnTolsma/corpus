@@ -87,3 +87,5 @@ is complete.
 `--key`, `--genera`, `--clades`, `--translated`, `--year`, `--full-body`,
 `--list-keys`, `--stats`.
 `corpus status [--missing]` reports what is held. Both are read-only.
+`corpus annotate` writes `annotations` (a list of tags) and `availability.note`
+on manifest entries, and nothing else.

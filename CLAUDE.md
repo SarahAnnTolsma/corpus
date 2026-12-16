@@ -83,7 +83,8 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus manifest refresh` | `manifest_refresh.py` | Merge the bib into the manifest; preserves acquisition and conversion |
 | `corpus manifest refresh-dois` | `manifest_refresh_dois.py` | DOI-only refresh |
 | | `bootstrap.py` | Rebuild the manifest from scratch (**clobbers state**: refuses a non-empty manifest without `--force`) |
-| `corpus status` | | Held / converted / indexed / missing counts; `--missing` lists keys |
+| `corpus status` | | Held / converted / indexed / missing counts; `--missing` lists keys, `--missing --markdown` as a Markdown list with each key's tags |
+| `corpus annotate` | `annotate.py` | Tag manifest entries (`Closed access`, `In book`, ...) and set a note on where a copy is: `KEY TAG ...`, `--remove`, `--note`, `--list`; `--sync FILE` saves the tags edited in a missing list and writes it again |
 | `corpus fetch unpaywall` | `fetch_unpaywall.py` | Tier 1: open-access PDFs by DOI via Unpaywall |
 | `corpus fetch unpaywall-by-doi` | `fetch_unpaywall_by_doi.py` | Same, for key/DOI lists not yet in the manifest |
 | `corpus fetch pmc` | `fetch_pmc.py` | Tier 2: PMC Open Access subset by DOI (Europe PMC lookup, NCBI's public bucket) |
