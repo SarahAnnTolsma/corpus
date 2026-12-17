@@ -1,6 +1,7 @@
 """The `corpus` command: one entry point for the pipeline.
 
-    corpus                          list the commands
+    corpus                          list the commands, by task
+    corpus help --markdown          the same list as Markdown (the README's command tables)
     corpus status [--missing]       what the corpus holds, and what is missing
     corpus repair all [--apply]     every text-layer repair, one pass per paper
     corpus repair dash --key K      one repair (dash, symbols, symbol_letters, accents, diaeresis,
@@ -62,19 +63,85 @@ def commands(scripts: Path | None = None) -> dict[tuple[str, ...], tuple[str, st
     return found
 
 
-REPAIR_NAMES = ["dash", "symbols", "symbol_letters", "accents", "diaeresis", "ref_links", "fused_calls",
-                "control_glyphs"]
+# The corpus.repair modules, in the order `repair all` runs them, with the
+# first line of each one's docstring.
+REPAIRS = {
+    "dash": "en and em dashes that Elsevier's dash subset decodes as letters",
+    "symbols": "glyphs a PDF's text layer drops as control characters",
+    "symbol_letters": "symbols a font's text layer extracts as an ordinary character",
+    "accents": "accents Elsevier's companion font separates from their letter",
+    "diaeresis": "umlauts a PDF font extracts as \"€\" (the diaeresis glyph)",
+    "ref_links": "letters marker's reference links took off the preceding word",
+    "fused_calls": "reference-call digits marker fused onto the preceding word",
+    "control_glyphs": "glyphs a broken ToUnicode map turned into control characters (needs a map per paper)",
+}
+REPAIR_NAMES = list(REPAIRS)
+
+BUILT_IN_ROWS = {
+    ("status",): "held / converted / indexed / missing counts (--missing lists, --markdown as a file)",
+    ("repair", "all"): "the repairs dash to fused_calls below, in one pass per paper",
+    **{("repair", n): s for n, s in REPAIRS.items()},
+    ("run",): "any script in scripts/ by file name (.py optional): `corpus run SCRIPT [args]`",
+}
+
+# Sections of the command list, in pipeline order, by a command's first word.
+# A command whose first word is in none of them is listed under "Other".
+SECTIONS = [
+    ("Manifest and status", ("manifest", "status", "annotate")),
+    ("Fetch papers", ("fetch", "bhl")),
+    ("Intake", ("intake",)),
+    ("Prepare PDFs", ("pdf",)),
+    ("Convert to Markdown", ("convert",)),
+    ("Repair from the PDF's text layer", ("repair",)),
+    ("Clean the Markdown", ("clean",)),
+    ("Check quality", ("qc", "report")),
+    ("Search and read", ("index", "search", "web", "find", "lookup", "page", "quote", "supplements")),
+    ("Whole-paper reading", ("extract",)),
+    ("Other", ()),
+]
+
+
+def sections(table: dict | None = None) -> list[tuple[str, list[tuple[str, str]]]]:
+    """[(section title, [(command, summary), ...]), ...] for the built-in
+    commands and those `table` (default: commands()) declares; empty
+    sections left out."""
+    table = commands() if table is None else table
+    rows = dict(BUILT_IN_ROWS)
+    rows.update({words: summary for words, (_, summary) in table.items()})
+    by_word = {w: title for title, words in SECTIONS for w in words}
+    place = {w: i for _, words in SECTIONS for i, w in enumerate(words)}
+    grouped: dict[str, list[tuple[str, str]]] = {title: [] for title, _ in SECTIONS}
+    built_in = list(BUILT_IN_ROWS)
+    # In a section: by its first words' order, then built-ins as listed, then by name.
+    order = sorted(rows, key=lambda w: (place.get(w[0], 0),
+                                        built_in.index(w) if w in BUILT_IN_ROWS else len(built_in),
+                                        w))
+    for words in order:
+        if words == ("run",):
+            continue
+        grouped[by_word.get(words[0], "Other")].append((" ".join(words), rows[words]))
+    grouped["Other"].append(("run SCRIPT", rows[("run",)]))
+    return [(title, grouped[title]) for title, _ in SECTIONS if grouped[title]]
 
 
 def usage() -> str:
-    rows = [("status", "held / converted / indexed / missing counts (--missing lists)"),
-            ("repair all", "every text-layer repair, one pass per paper")]
-    rows += [(f"repair {n}", "one repair") for n in REPAIR_NAMES]
-    rows += [(" ".join(words), summary) for words, (_, summary) in sorted(commands().items())]
-    rows.append(("run SCRIPT", "any script in scripts/ (file name, .py optional)"))
-    width = max(len(name) for name, _ in rows)
-    return "\n".join([__doc__.split("\n\n")[0], "", "Commands:"]
-                     + [f"  {name:<{width}}  {summary}" for name, summary in rows])
+    groups = sections()
+    width = max(len(name) for _, rows in groups for name, _ in rows)
+    out = [__doc__.split("\n\n")[0], "", "Every command takes --help. Commands:"]
+    for title, rows in groups:
+        out += ["", f"{title}:"] + [f"  {name:<{width}}  {summary}" for name, summary in rows]
+    return "\n".join(out)
+
+
+def markdown(table: dict | None = None) -> str:
+    """The command list as Markdown tables, one per section."""
+    out: list[str] = []
+    for title, rows in sections(table):
+        out += [f"### {title}", "", "| Command | What it does |", "|---|---|"]
+        out += ["| `corpus " + name + "` | " + summary.replace("|", "\\|") + " |"
+                for name, summary in rows]
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 def run_script(name: str, args: list[str]) -> int:
@@ -100,7 +167,10 @@ def run_script(name: str, args: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help", "list"):
-        print(usage())
+        if argv[1:2] == ["--markdown"]:
+            sys.stdout.write(markdown())
+        else:
+            print(usage())
         return 0
     if argv[0] == "status":
         from corpus.status import main as status_main

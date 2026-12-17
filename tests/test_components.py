@@ -456,3 +456,44 @@ def test_extract_pdf_images_skip_force_and_swap(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["x"])
     with pytest.raises(SystemExit):
         X.main()                                          # neither keys nor --all
+
+
+def _readme_and_commands():
+    """The public README and the commands it should list: in the public
+    repository README.md and every script; in a private archive built on it,
+    public/README.md and the scripts public/files.txt names."""
+    from pathlib import Path
+    from corpus import cli
+    root = Path(__file__).resolve().parents[1]
+    table = cli.commands(root / "scripts")
+    listed = root / "public" / "files.txt"
+    if listed.exists():
+        names = {Path(line.strip()).stem for line in listed.read_text().splitlines()
+                 if line.strip().startswith("scripts/")}
+        table = {w: v for w, v in table.items() if v[0] in names}
+        return root / "public" / "README.md", table
+    return root / "README.md", table
+
+
+README_BEGIN = "<!-- commands: written by `corpus help --markdown`; change a summary in its script -->"
+README_END = "<!-- /commands -->"
+
+
+def test_readme_command_tables_are_current():
+    from corpus import cli
+    readme, table = _readme_and_commands()
+    text = readme.read_text(encoding="utf-8")
+    assert README_BEGIN in text and README_END in text
+    block = text.split(README_BEGIN, 1)[1].split(README_END, 1)[0]
+    assert block.strip() == cli.markdown(table).strip(), \
+        "README command tables are out of date: replace them with `corpus help --markdown`"
+
+
+def test_command_list_sections():
+    from corpus import cli
+    table = {("fetch", "x"): ("fetch_x", "fetch it"), ("zzz",): ("zzz", "new kind")}
+    groups = dict(cli.sections(table))
+    assert groups["Fetch papers"] == [("fetch x", "fetch it")]
+    assert [n for n, _ in groups["Repair from the PDF's text layer"]][:2] == ["repair all", "repair dash"]
+    assert groups["Other"] == [("zzz", "new kind"), ("run SCRIPT", cli.BUILT_IN_ROWS[("run",)])]
+    assert "| `corpus fetch x` | fetch it |" in cli.markdown(table)

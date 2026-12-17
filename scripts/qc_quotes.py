@@ -30,9 +30,10 @@ import pathlib
 import re
 import sys
 import unicodedata
+from corpus.config import MD_DIR
 from corpus.keys import key_from_path
 
-MARKDOWN_DIR = pathlib.Path("markdown")
+MARKDOWN_DIR = MD_DIR
 
 # citation keys look like: surname + 4-digit year + optional letter.
 # allow accented surnames (núñez2013a) and two-letter ones (li2014a, an2015z).
