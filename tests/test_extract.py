@@ -88,6 +88,12 @@ def test_a_page_split_quote_is_verbatim_only_if_its_pieces_meet_the_break():
     assert quotes.check([p], "described by Dr. Lucas as Stegosaurus marshii and later referred")["found"]
     # The first piece stops short of the page's end: words left out, not verbatim.
     assert not quotes.check([p], "associated with the fragmentary skeleton and later referred by him")["found"]
+    # Whole lines between the pieces are passed: marker lists reference entries
+    # without blank lines, and a two-column page puts the other column's
+    # entries between an entry and its end on the next page.
+    refs = part("<!-- page 11 -->\n\n- McDonald, A.T., 2010. New basal iguanodonts. PLoS ONE\n"
+                "- Norman, D.B., 1986. On the anatomy of Iguanodon.\n\n<!-- page 12 -->\n\n5, e14075, doi:10.1371/journal.pone.0014075.\n")
+    assert quotes.check([refs], "McDonald, A.T., 2010. New basal iguanodonts. PLoS ONE 5, e14075, doi:10.1371/journal.pone.0014075.")["found"]
 
 
 def test_pandoc_superscripts_fold_like_sup_and_chinese_gaps_count_characters():

@@ -123,7 +123,6 @@ class Part:
         self.folded, self.index = fold(self.text)
         self._marker_at = [m.start() for m in MARKER.finditer(self.text)]
         self._marker_page = [int(m.group(1)) for m in MARKER.finditer(self.text)]
-        self._breaks = [m.start() for m in re.finditer(r"\n[ \t]*\n", self.text)]
 
     def _has_words(self, start: int, end: int) -> bool:
         """Whether text[start:end] holds a word other than a footnote mark."""
@@ -165,15 +164,16 @@ class Part:
                 rest = self.folded.find(needle[k:], m, m + len(needle) - k + PAGE_FURNITURE)
                 if rest < 0:
                     continue
-                # The first piece must end its paragraph and the second begin
-                # one: words between either and the break are words the quote
-                # left out, and the quote is not verbatim.
+                # The first piece must end its line and the second begin one:
+                # words between either and the break on the same line are words
+                # the quote left out, and the quote is not verbatim. Whole lines
+                # between (footnotes, the other column's reference entries,
+                # which marker lists without a blank line) are passed over.
                 head_end, tail_at = self.index[window_at + head + k - 1] + 1, self.index[rest]
-                i = bisect.bisect_left(self._breaks, head_end)
-                para_end = self._breaks[i] if i < len(self._breaks) else len(self.text)
-                j = bisect.bisect_left(self._breaks, tail_at) - 1
-                para_start = self._breaks[j] if j >= 0 else 0
-                if self._has_words(head_end, min(para_end, marker)) or self._has_words(max(para_start, marker), tail_at):
+                line_end = self.text.find("\n", head_end)
+                line_end = len(self.text) if line_end < 0 else line_end
+                line_start = self.text.rfind("\n", 0, tail_at) + 1
+                if self._has_words(head_end, min(line_end, marker)) or self._has_words(max(line_start, marker), tail_at):
                     continue
                 return self.index[window_at + head], self.index[rest + len(needle) - k - 1] + 1
         return None
