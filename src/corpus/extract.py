@@ -1032,9 +1032,13 @@ def text_reads(folder: Path, key: str, question: dict, subject: dict, context: l
     missing = [n for n in range(1, wanted + 1) if n not in answers()]
     if missing:
         leader.append(missing[0])
+        # submit, not map: map cancels the reads not yet started when an
+        # earlier one fails, and a failed leader must not take the others with it
         with ThreadPoolExecutor(max_workers=len(missing)) as pool:
-            list(pool.map(one, missing))
+            futures = [pool.submit(one, number) for number in missing]
         leader.clear()
+        for future in futures:
+            future.result()
     got = answers()
     overlap = shared(question, got) if len(got) > 1 else None
     if overlap is not None and overlap < SHARED_READS and len(got) < MAX_READS:

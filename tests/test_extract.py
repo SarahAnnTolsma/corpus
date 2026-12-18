@@ -340,16 +340,14 @@ class SerialPool:
     def __exit__(self, *exc):
         return False
 
-    def map(self, function, items):
-        results, error = [], None
-        for item in items:
-            try:
-                results.append(function(item))
-            except Exception as caught:      # every read is attempted, as in a real pool
-                error = error or caught
-        if error:
-            raise error
-        return results
+    def submit(self, function, *args):
+        from concurrent.futures import Future
+        future = Future()
+        try:
+            future.set_result(function(*args))
+        except Exception as caught:          # every read is attempted, as in a real pool
+            future.set_exception(caught)
+        return future
 
 
 def test_reader_refuses_an_api_key_other_tools_and_hook_output():
