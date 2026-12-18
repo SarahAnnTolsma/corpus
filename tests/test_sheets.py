@@ -105,6 +105,7 @@ def test_filled_cells_are_marked_with_their_colour():
 
 
 def test_indexed_colours_resolve_through_the_workbook_palette():
+    pytest.importorskip("openpyxl")
     from openpyxl.styles.colors import Color
     assert sheets._rgb(Color(indexed=42)) == (0xCC, 0xFF, 0xCC)          # Excel's default palette
     palette = ["00000000"] * 42 + ["00123456"]

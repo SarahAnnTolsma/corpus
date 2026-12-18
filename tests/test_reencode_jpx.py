@@ -1,12 +1,12 @@
 """corpus pdf reencode-jpx: JPEG 2000 images become JPEG, nothing else changes."""
 import io
 
-import numpy as np
 import pikepdf
 import pytest
 from PIL import Image, ImageDraw
 
-import pdf_reencode_jpx as rj
+np = pytest.importorskip("numpy")  # the vision and images extras install it, CI's does not
+import pdf_reencode_jpx as rj  # noqa: E402
 
 
 def jpx(image: Image.Image) -> bytes:
