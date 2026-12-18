@@ -65,12 +65,15 @@ A key whose `acquisition.source` is a failed-fetch sentinel (`unpaywall_no_oa`, 
 ### Supplementary data — a separate `=== N supplementary pending ===` block
 
 `intake_discover.py` also scans `supplementary/` and prints a second table of
-supplementary PDFs (`supplementary/{parent}-{name}.pdf`) that have no converted
-markdown yet. These are **not** bib keys and **not** manifest entries — they're
+supplementary files of every type (`supplementary/{parent}-{name}.pdf`, `.doc`,
+`.xlsx`, `.txt`, ...) that have no converted markdown yet and no record marking
+them as stored without it, with the command that converts each type. These are **not** bib keys and **not** manifest entries — they're
 auxiliary data (character matrices, appendices, plate sets, data tables) from a
 paper already in `pdfs/`. See §8b for how to process them. If a row shows
 `⚠ NO PARENT KEY`, the `{parent}-` prefix doesn't match any manifest key — STOP
-and fix the filename (the parent paper must exist first).
+and fix the filename (the parent paper must exist first). A file dropped under
+its publisher's name (`531_2014_1032_MOESM1_ESM.doc`, `2018117.pdf`) shows up
+this way: identify its paper from its first page and rename it.
 
 ## 2. Classify each PDF
 
@@ -346,7 +349,12 @@ orphan-list churn at `/refresh-bib`.
     A `.doc`/`.docx` supplement goes through `convert_doc.doc_to_markdown`
     into `markdown/supplementary/{stem}.md`, recorded with
     `tool="textutil-markdownify"`; check numbered lists (see the conversion
-    notes, "Word files"). The original file stays in `supplementary/`.
+    notes, "Word files"). If the dry run reports Word table cells textutil did
+    not recognise, read the rows and rebuild them with `--cell-width W`
+    (conversion notes, "tables textutil does not recognise"). A `.txt`/`.csv`
+    supplement is converted by hand: a table as `tool="tsv-table"`, a tree or
+    NEXUS file unchanged in a code block as `tool="text-verbatim"`. The
+    original file stays in `supplementary/`.
 5. **QC** — `intake_qc.py`/`qc_scan.py`/`qc_languages.py`
    iterate manifest keys, so they won't see supplementary stems — **eyeball the
    markdown by hand**. `clean_frontmatter.py --key {stem}` still works on the

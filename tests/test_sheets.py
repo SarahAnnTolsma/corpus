@@ -64,3 +64,50 @@ def test_chart_detection():
                          fill={(r, c): (255, 204, 153) for r in range(100) for c in range(1, 20)},
                          merges=[(r, r + 4, 3, 3) for r in range(0, 100, 5)] * 3)
     assert sheets.is_chart(chart)
+
+
+def test_a_title_merged_across_the_table_stands_above_it():
+    """A title merged over every column was repeated in each cell, so the
+    table's first row read as eleven copies of a paragraph."""
+    text = {(0, 0): "Tooth SI data used in Figure 5.", (1, 0): "Genus", (1, 1): "SI", (2, 0): "Abrosaurus",
+            (2, 1): "1.96", (3, 0): "Middle: a note", (4, 0): "Hettangian", (4, 1): "2.1",
+            (5, 0): "Data from ESM 5."}
+    sheet = sheets.Sheet(name="s", nrows=6, ncols=2, text=text, numeric={(2, 1), (4, 1)},
+                         merges=[(0, 0, 0, 1), (3, 3, 0, 1), (5, 5, 0, 1)])
+    md = sheets.sheet_markdown(sheet, 1)
+    assert "**A1:B1** (merged across the table): Tooth SI data used in Figure 5." in md
+    assert md.index("**A1:B1**") < md.index("| | A | B |") < md.index("| 2 | Genus | SI |")
+    assert "| 1 |" not in md and "repeated from" not in md
+    assert "| 4 | Middle: a note {merged A4:B4} |  |" in md                 # inside the table: a row, not copied
+    assert md.index("| 5 | Hettangian | 2.1 |") < md.index("**A6:B6** (merged across the table): Data from ESM 5.")
+
+
+def test_bold_cells_are_marked():
+    """Bold can be the only record of which rows a table used ("data used in
+    date calculation are in bold")."""
+    sheet = sheets.Sheet(name="U-Pb", nrows=2, ncols=2, text={(0, 0): "z1", (0, 1): "74.257", (1, 0): "z5", (1, 1): "74.9"},
+                         numeric={(0, 1), (1, 1)}, font={(0, 0): (10, True, False, None), (0, 1): (10, True, False, None),
+                                                         (1, 0): (10, False, False, None), (1, 1): (10, False, True, None)})
+    md = sheets.sheet_markdown(sheet, 1)
+    assert "| 1 | **z1** | **74.257** |" in md and "| 2 | z5 | 74.9 |" in md
+    assert "2 cells set in bold are shown as `**bold**`." in md
+
+
+def test_filled_cells_are_marked_with_their_colour():
+    """A fill can carry meaning the text does not ("green boxes highlight the
+    first published use of a character")."""
+    sheet = sheets.Sheet(name="characters", nrows=2, ncols=2,
+                         text={(0, 0): "1", (0, 1): "Premaxilla", (1, 0): "2", (1, 1): "Maxilla"},
+                         fill={(0, 1): (204, 255, 204), (1, 0): (255, 255, 153)})
+    md = sheets.sheet_markdown(sheet, 1)
+    assert "| 1 | 1 | Premaxilla {fill #CCFFCC} |" in md and "| 2 | 2 {fill #FFFF99} | Maxilla |" in md
+    assert "2 cells holding a value are filled" in md
+
+
+def test_indexed_colours_resolve_through_the_workbook_palette():
+    from openpyxl.styles.colors import Color
+    assert sheets._rgb(Color(indexed=42)) == (0xCC, 0xFF, 0xCC)          # Excel's default palette
+    palette = ["00000000"] * 42 + ["00123456"]
+    assert sheets._rgb(Color(indexed=42), palette) == (0x12, 0x34, 0x56)  # the workbook's own
+    assert sheets._rgb(Color(indexed=64)) is None                         # system foreground
+    assert sheets._rgb(Color(rgb="FFAABBCC")) == (0xAA, 0xBB, 0xCC)

@@ -15,6 +15,9 @@ request (the latest was evicted) says whether its context or question
 version differs from that request. A struck statement is printed with its
 status and reason.
 
+--trial NAME   a trial's runs (extract run --trial) instead of the paper's
+               extractions; with --id, that run of the trial.
+
 Prints JSON. Exits 1 when the paper has no extraction, or no such ID.
 """
 from __future__ import annotations
@@ -31,14 +34,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", required=True, type=key_arg)
     ap.add_argument("--id")
+    ap.add_argument("--trial", help="a run of this trial (extract run --trial), or with no --id all its runs")
     args = ap.parse_args()
     try:
         if args.id:
-            out = extract.describe(extract.folder_of(args.key, args.id), statements=True)
+            out = extract.describe(extract.folder_of(args.key, args.id, args.trial), statements=True)
         else:
-            folders = extract.extraction_folders(args.key)
+            folders = extract.trial_folders(args.key, args.trial) if args.trial else extract.extraction_folders(args.key)
             if not folders:
-                raise extract.Problem(f"{args.key}: no extractions")
+                raise extract.Problem(f"{args.key}: no {'runs in trial ' + args.trial if args.trial else 'extractions'}")
             known = extract.latest()
             out = {"key": args.key, "extractions": [extract.describe(f, known=known) for f in folders]}
     except extract.Problem as problem:

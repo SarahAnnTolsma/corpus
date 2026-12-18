@@ -47,6 +47,15 @@ replaces this one; `extract show` lists the pages to run again.
                   question's runs give the same subject a context.
 --pages 7,12      PDF pages to read as images, into the text extraction
 --keys-file F     several papers; --workers papers at a time (default 2)
+--trial NAME      store the run apart, under extractions/{key}/trials/NAME/,
+                  to compare a model or effort with the stored reads
+                  (--trial haiku-tail --depth tail --model haiku). A trial run
+                  is never counted with the paper's extractions: it replaces
+                  none, answers no ordinary request, and records nothing as
+                  the latest question, subject or context. The same request
+                  in the same trial is found, or finished, like any other.
+                  See it with `extract find --trial NAME` or `extract show
+                  --key K --trial NAME`.
 
 Calls bill the Claude subscription, never an API key. A supplement is
 addressed as {parent}-{name}. Prints JSON.
@@ -103,6 +112,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2, help="papers read at a time with --keys-file")
     ap.add_argument("--model", help="override the depth's model (tests; recorded as depth custom)")
     ap.add_argument("--effort", help="override the depth's effort (tests; recorded as depth custom)")
+    ap.add_argument("--trial", help="store the run apart under this name (lower-case letters, digits, hyphens)")
     args = ap.parse_args()
 
     keys = resolve_keys(args)
@@ -131,7 +141,7 @@ def main() -> int:
         try:
             return extract.run(key, question, subject, context, pages=pages, image_only=args.image_only, depth=args.depth,
                                again=args.again, demote=args.demote, no_context=args.no_context,
-                               model=args.model, effort=args.effort, supplied=supplied)
+                               model=args.model, effort=args.effort, supplied=supplied, trial=args.trial)
         except reader.UsageLimit as limit:
             stop.append(key)
             return {"key": key, "error": str(limit), "usage_limit": True}

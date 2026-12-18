@@ -10,6 +10,7 @@ tiers. Every route here is open access or a free public archive.
 - **BHL API:** web pages at biodiversitylibrary.org answer scripts with a Cloudflare 403, but `api3?op=GetPartMetadata&id={partid}&format=json&apikey=$BHL_API_KEY` works (the key is free) and returns title, container, volume, date and page range. Good for identifying pre-2010 museum-series monographs with no DOI that Crossref doesn't index, including ones the bib dates wrongly.
 - **archive.org:** single leaves via IIIF (see the archive.org entry below).
 - **Google Books:** `books.google.com/books?id={VOL}&newbks=0&jscmd=SearchWithinVolume&q={term}` returns page numbers and snippets as JSON, even for no-preview volumes. A snippet shows that a word is in print on a page; it is not a reading of the passage, and a miss is not proof of absence (Google stems search terms).
+  Full-view (public-domain) volumes: when the Google Play Books library view offers no download, open `https://www.google.com/books/edition/_/{VOL}?hl=en` in a browser; that page offers "Download PDF" (2026-12-15, found by hand, not by script).
 - **The Wayback Machine:** a site that now refuses requests, or has gone, may still have its files captured. `web.archive.org/cdx/search/cdx?url={host}/{path}/*` lists the captured file names, and the `id_` form of a capture URL returns the original file rather than the Wayback page around it.
 
 Crossref silence is not absence: museum series, state surveys and pre-1990 society journals often have no DOI.

@@ -9,7 +9,9 @@ top-left cell followed by `{merged A1:B4}`. In a table sheet a merged text
 label is repeated in the range's other cells as `label {repeated from A1}`,
 so every row names what it belongs to; numbers are never repeated, and in a
 chart sheet nothing is. Hidden sheets, rows and columns are included and named as hidden.
-Cell comments follow the table.
+Cell comments follow the table. Text set in bold is written `**bold**`, since a
+table can say by bold alone which rows were used (ramezani2022a Table S2:
+"Data used in date calculation are in bold"); other font styles are not carried.
 
 A sheet that is a chart (coloured and merged blocks against an axis, few
 values) loses its content in a table. `render_chart` draws such a sheet as
@@ -19,6 +21,7 @@ carrying row numbers and column letters in its margins.
 from __future__ import annotations
 
 import datetime
+from collections import Counter
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -245,8 +248,16 @@ def load_xls(path: Path) -> list[Sheet]:
     return sheets
 
 
-def _rgb(colour) -> tuple | None:
+def _rgb(colour, palette: list[str] | None = None) -> tuple | None:
+    """(R, G, B) of an openpyxl colour given as RGB or as an index into the
+    workbook's palette (Excel 97-2003 colours kept in an .xlsx are indexed:
+    carrano2012a's green and yellow cells). Theme colours give None."""
     value = getattr(colour, "rgb", None)
+    if getattr(colour, "type", None) == "indexed":
+        from openpyxl.styles.colors import COLOR_INDEX
+        index = colour.indexed
+        palette = palette or COLOR_INDEX
+        value = palette[index] if isinstance(index, int) and 0 <= index < min(len(palette), 64) else None
     if isinstance(value, str) and len(value) == 8:
         return tuple(int(value[i:i + 2], 16) for i in (2, 4, 6))
     return None
@@ -256,6 +267,7 @@ def load_xlsx(path: Path) -> list[Sheet]:
     import openpyxl
     from openpyxl.utils import get_column_letter
     book = openpyxl.load_workbook(str(path), data_only=True)
+    palette = list(getattr(book, "_colors", None) or []) or None     # the workbook's own palette, if it has one
     sheets = []
     for ws in book.worksheets:
         s = Sheet(name=ws.title, hidden=ws.sheet_state != "visible", nrows=ws.max_row, ncols=ws.max_column)
@@ -279,7 +291,7 @@ def load_xlsx(path: Path) -> list[Sheet]:
                 if not cell.has_style:
                     continue
                 if cell.fill is not None and cell.fill.fill_type == "solid":
-                    rgb = _rgb(cell.fill.fgColor)
+                    rgb = _rgb(cell.fill.fgColor, palette)
                     if rgb and rgb != (255, 255, 255):
                         s.fill[r, c] = rgb
                 b = cell.border
@@ -288,7 +300,7 @@ def load_xlsx(path: Path) -> list[Sheet]:
                     s.border[r, c] = sides
                 if (r, c) in s.text:
                     f, a = cell.font, cell.alignment
-                    s.font[r, c] = (float(f.sz or 11), bool(f.b), bool(f.i), _rgb(f.color) or (0, 0, 0))
+                    s.font[r, c] = (float(f.sz or 11), bool(f.b), bool(f.i), _rgb(f.color, palette) or (0, 0, 0))
                     s.align[r, c] = ({"center": 2, "right": 3, "left": 1}.get(a.horizontal, 0),
                                      {"top": 0, "center": 1}.get(a.vertical, 2), bool(a.wrap_text), int(a.text_rotation or 0))
         s.merges = [(m.min_row - 1, m.max_row - 1, m.min_col - 1, m.max_col - 1) for m in ws.merged_cells.ranges]
@@ -359,6 +371,22 @@ def _letter_spans(columns) -> str:
     return ", ".join(column_letter(a) if a == b else f"{column_letter(a)}-{column_letter(b)}" for a, b in out)
 
 
+def _banners(sheet: Sheet, rows: list[int], cols: list[int]) -> dict:
+    """Rows taken up by a text label merged across every used column (a
+    title, a caption, a note) and holding nothing else: row -> the label's
+    top-left cell. Not in a chart sheet, where merged blocks are the chart."""
+    if not cols or is_chart(sheet):
+        return {}
+    out = {}
+    for r0, r1, c0, c1 in sheet.merges:
+        if ((r0, c0) not in sheet.text or (r0, c0) in sheet.numeric or c0 > cols[0] or c1 < cols[-1]
+                or any((r, c) in sheet.text for r in range(r0, r1 + 1) for c in cols if (r, c) != (r0, c0))):
+            continue
+        for r in range(r0, r1 + 1):
+            out[r] = (r0, c0)
+    return out
+
+
 def sheet_markdown(sheet: Sheet, page: int, names: list[str] | None = None) -> str:
     """One sheet's section. `names` are the workbook's sheet names, for the
     line that says what a page of this file is."""
@@ -366,9 +394,10 @@ def sheet_markdown(sheet: Sheet, page: int, names: list[str] | None = None) -> s
     rows, cols = used_extent(sheet)
     merged_at = {(r0, c0): (r0, r1, c0, c1) for r0, r1, c0, c1 in sheet.merges}
     repeated = {}                                   # other cells of a merged text label -> its top-left cell
+    banners = _banners(sheet, rows, cols)           # rows -> a text label merged across the whole table
     if not is_chart(sheet):
         for r0, r1, c0, c1 in sheet.merges:
-            if (r0, c0) in sheet.text and (r0, c0) not in sheet.numeric:
+            if (r0, c0) in sheet.text and (r0, c0) not in sheet.numeric and (r0, c0) not in banners.values():
                 for r in range(r0, r1 + 1):
                     for c in range(c0, c1 + 1):
                         if (r, c) != (r0, c0) and (r, c) not in sheet.text:
@@ -389,20 +418,51 @@ def sheet_markdown(sheet: Sheet, page: int, names: list[str] | None = None) -> s
         facts.append(f"Hidden rows: {_spans(r + 1 for r in sheet.hidden_rows)}.")
     if sheet.hidden_cols:
         facts.append("Hidden columns: " + ", ".join(column_letter(c) for c in sorted(sheet.hidden_cols)) + ".")
+    bold = {k for k, f in sheet.font.items() if f[1] and _clean(sheet.text.get(k, ""))}
+    if bold:
+        facts.append(f"{len(bold)} cells set in bold are shown as `**bold**`.")
+    filled = {} if is_chart(sheet) else {k: rgb for k, rgb in sheet.fill.items() if _clean(sheet.text.get(k, ""))}
+    if filled:
+        by_colour = Counter(filled.values())
+        facts.append(f"{len(filled)} cells holding a value are filled with a colour, shown after the value as "
+                     "`{fill #RRGGBB}` (a sheet's caption or key often says what a colour means): "
+                     + ", ".join(f"#{c[0]:02X}{c[1]:02X}{c[2]:02X} {n}" for c, n in by_colour.most_common()) + ".")
     if sheet.merges:
         facts.append(f"{len(sheet.merges)} merged ranges, each shown in its top-left cell as `{{merged A1:B4}}`"
                      + ("; a merged text label is repeated in the other cells of its range as "
-                        "`label {repeated from A1}`." if repeated else "."))
+                        "`label {repeated from A1}`" if repeated else "")
+                     + ("; a text label merged across the table's whole width is given on a line of its own "
+                        "above or below the table, or as a row with its other cells empty" if banners else "") + ".")
     lines += [" ".join(facts), ""]
     if not rows:
         lines += ["(no values)", ""]
         return "\n".join(lines)
+    body = list(rows)
+    head, tail = [], []
+    while body and body[0] in banners:              # a title or note row above the table
+        head.append(body.pop(0))
+    while body and body[-1] in banners:             # ... or below it
+        tail.insert(0, body.pop())
+    def banner(r):
+        r0, c0 = banners[r]
+        _, r1, _, c1 = merged_at[r0, c0]
+        return f"**{cell_name(r0, c0)}:{cell_name(r1, c1)}** (merged across the table): {_clean(sheet.text[r0, c0])}"
+    for r in head:
+        if r == banners[r][0]:
+            lines += [banner(r), ""]
+    if not body:
+        return "\n".join(lines)
     lines.append("| | " + " | ".join(column_letter(c) for c in cols) + " |")
     lines.append("|---|" + "---|" * len(cols))
-    for r in rows:
+    for r in body:
         out = []
         for c in cols:
             text = _clean(sheet.text.get((r, c), ""))
+            if (r, c) in bold:
+                text = f"**{text}**"
+            if (r, c) in filled:
+                fill = filled[r, c]
+                text += f" {{fill #{fill[0]:02X}{fill[1]:02X}{fill[2]:02X}}}"
             if (r, c) in merged_at and text:
                 r0, r1, c0, c1 = merged_at[r, c]
                 text += f" {{merged {cell_name(r0, c0)}:{cell_name(r1, c1)}}}"
@@ -411,6 +471,9 @@ def sheet_markdown(sheet: Sheet, page: int, names: list[str] | None = None) -> s
             out.append(text)
         lines.append(f"| {r + 1} | " + " | ".join(out) + " |")
     lines.append("")
+    for r in tail:
+        if r == banners[r][0]:
+            lines += [banner(r), ""]
     if sheet.notes:
         lines += [f"### Cell comments, sheet {page}", ""]
         for (r, c), note in sorted(sheet.notes.items()):

@@ -23,11 +23,12 @@ def main() -> int:
     ap.add_argument("--key", required=True, type=key_arg)
     ap.add_argument("--id", required=True)
     ap.add_argument("--reason", required=True)
+    ap.add_argument("--trial", help="the run is in this trial (extract run --trial)")
     args = ap.parse_args()
     if not args.reason.strip():
         ap.error("--reason must say why")
     try:
-        out = extract.evict(args.key, args.id, args.reason)
+        out = extract.evict(args.key, args.id, args.reason, args.trial)
     except extract.Problem as problem:
         print(str(problem), file=sys.stderr)
         return 1

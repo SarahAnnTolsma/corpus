@@ -91,6 +91,13 @@ The outcomes vary:
 # commits its content), plain mv otherwise (a public clone ignores pdfs/ and markdown/).
 git mv pdfs/{oldkey}.pdf pdfs/{newkey}.pdf          # or mv
 git mv markdown/{oldkey}.md markdown/{newkey}.md    # or mv
+[ -f markdown/{oldkey}.original.md ] && git mv markdown/{oldkey}.original.md markdown/{newkey}.original.md   # a translated paper
+# Supplements are filed under the key too: supplementary/{oldkey}-{name}.* and
+# markdown/supplementary/{oldkey}-{name}.md. Left behind, `corpus quote check
+# --key {newkey}-{name}` and the index cannot find them.
+for f in supplementary/{oldkey}-* markdown/supplementary/{oldkey}-*; do
+  [ -e "$f" ] && git mv "$f" "${f/{oldkey}-/{newkey}-}"
+done
 [ -d pdf_images/{oldkey} ] && mv pdf_images/{oldkey} pdf_images/{newkey}   # gitignored
 [ -d .runtime/cache/vision/{oldkey} ] && \
   mv .runtime/cache/vision/{oldkey} .runtime/cache/vision/{newkey}    # gitignored, only if exists
@@ -109,6 +116,10 @@ def migrate(m):
     dst = m["{newkey}"]
     dst["acquisition"] = {**src["acquisition"], "pdf_path": "pdfs/{newkey}.pdf"}
     dst["conversion"] = {**src["conversion"], "markdown_path": "markdown/{newkey}.md"}
+    if src.get("supplementary"):                  # their paths name the key
+        dst["supplementary"] = {name: {k: (v.replace("/{oldkey}-", "/{newkey}-") if k.endswith("_path") and v else v)
+                                       for k, v in s.items()}
+                                for name, s in src["supplementary"].items()}
 
 update(migrate)
 EOF

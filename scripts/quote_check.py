@@ -10,6 +10,14 @@ markup, accents, case, quotation marks, hyphens and white space are ignored;
 letters and digits are not), with the PDF page of its first occurrence, how
 often it occurs, and for a translated paper which half holds it.
 
+A quote not found verbatim is looked for again word by word: its words in
+order in one paragraph, punctuation ignored, with at most 14 of the paper's
+words between two of them. Such a quote is reported "found": false,
+"found_with_gaps": true, with "skipped", the paper's words left out and the
+quoted word they follow (empty when only punctuation differs), so a reader
+can judge them: an inline citation or figure reference is one thing, a
+"not" another.
+
 --context adds the paragraph each found quote lies in, with the paragraph
 before and after, so a statement can be checked in place.
 
@@ -28,7 +36,7 @@ import sys
 
 from corpus.printed import printed_page
 from corpus.keys import key_arg
-from corpus.quotes import check, context, paper_parts
+from corpus.quotes import check, context, find_with_gaps, paper_parts
 
 
 def read_quotes(text: str) -> list[str]:
@@ -58,6 +66,8 @@ def main() -> int:
     results = []
     for quote in read_quotes(sys.stdin.read()):
         result = check(parts, quote)
+        if not result["found"]:
+            result = find_with_gaps(parts, quote) or result
         span = result.pop("span")
         row = {"quote": quote, **result}
         if result.get("page"):               # the number the paper prints on that PDF page, and how it is known
@@ -68,7 +78,9 @@ def main() -> int:
         results.append(row)
     out = {"key": args.key, "parts": [part.label for part in parts],
            "page_markers": any(part.page_at(len(part.text)) is not None for part in parts),
-           "found": sum(r["found"] for r in results), "not_found": sum(not r["found"] for r in results),
+           "found": sum(r["found"] for r in results),
+           "found_with_gaps": sum(bool(r.get("found_with_gaps")) for r in results),
+           "not_found": sum(not r["found"] and not r.get("found_with_gaps") for r in results),
            "results": results}
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
