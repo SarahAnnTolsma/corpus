@@ -1229,8 +1229,6 @@ def test_a_trial_run_is_stored_apart_and_changes_nothing_about_the_extractions(r
     """A Haiku tail trial beside a stored tail extraction: the stored one
     stays current and keeps answering; the trial is found, finished and
     listed only as a trial."""
-    import subprocess
-    import sys
     from corpus import extract
     stored = extract.run("smith2001a", QUESTION, SUBJECT, [], depth="tail")
     folder = extract.folder_of("smith2001a", stored["id"])
