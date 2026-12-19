@@ -213,7 +213,10 @@ def html_sections(html: str) -> tuple[str, int, dict[int, int]]:
     for line in lines:
         m = re.match(r"(#{1,3}) (.*)", line)
         if m:
-            line = m.group(1) + " " + " ".join(m.group(2).replace("*", "").split())
+            # drop emphasis markup but keep a literal asterisk, which markdownify
+            # escapes ("Yao1\*": the corresponding author); removing every *
+            # left a bare backslash (yao2026z-supplemental, 2026-12-18)
+            line = m.group(1) + " " + " ".join(re.sub(r"(?<!\\)\*", "", m.group(2)).split())
             counts[len(m.group(1))] = counts.get(len(m.group(1)), 0) + 1
             if len(m.group(1)) <= 2 and any(l.strip() for l in out[2:]):
                 page += 1

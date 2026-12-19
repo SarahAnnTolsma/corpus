@@ -179,3 +179,20 @@ def test_index_strips_markers_and_skips_marker_only_files(tmp_path):
     rows = dict(con.execute("SELECT citation_key, body FROM papers"))
     assert set(rows) == {"a2000a"} and "page" not in rows["a2000a"]
     assert con.execute("SELECT count(*) FROM papers WHERE papers MATCH 'page'").fetchone()[0] == 0
+
+
+def test_strip_frontmatter_removes_wiley_society_and_early_view_stamps():
+    import clean_frontmatter
+    terms = ("Wiley Online Library on [01/02/2026]. See the Terms and Conditions "
+             "(https://onlinelibrary.wiley.com/terms-and-conditions) on Wiley Online Library "
+             "for rules of use; OA articles are governed by the applicable Creative Commons License")
+    society = ("19449194, 2017, 1, Downloaded from https://agupubs.onlinelibrary.wiley.com/doi/"
+               "10.1002/2016TC000000 by A Library, " + terms)
+    early_view = ("19328494, 0, Downloaded from https://anatomypubs.onlinelibrary.wiley.com/doi/"
+                  "10.1002/ar.00000, " + terms)
+    text = ("<!-- page 1 -->\n\n# A title\n\nBody one.\n\n" + society + "\n\n"
+            "<!-- page 2 -->\n\n" + early_view + "\n\nBody two, citing https://onlinelibrary.wiley.com/doi/10.1002/x.\n")
+    out = clean_frontmatter.strip_file(text)[0]
+    assert "Downloaded from" not in out
+    assert "Body one." in out and "Body two, citing https://onlinelibrary.wiley.com/doi/10.1002/x." in out
+    assert numbers(out) == numbers(text)

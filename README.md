@@ -108,6 +108,7 @@ for its options. Each command is a script in `scripts/`, and
 |---|---|
 | `corpus manifest refresh` | merge the bib (and genus/clade labels) into the manifest |
 | `corpus manifest refresh-dois` | update only the DOIs from the bib, nothing else |
+| `corpus manifest stubs` | list held stub keys that a bib key without a PDF now names |
 | `corpus status` | held / converted / indexed / missing counts (--missing lists, --markdown as a file) |
 | `corpus annotate` | tag manifest entries (Closed access, In book, ...), by key or from the missing list |
 

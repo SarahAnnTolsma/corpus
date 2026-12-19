@@ -48,6 +48,16 @@ def test_bold_holding_only_a_space_keeps_the_space():
     assert "Examples of convex" in text
 
 
+def test_a_literal_asterisk_in_a_heading_is_kept():
+    html = ('<html><head><style type="text/css">p.p1 {margin: 0.0px; font: 14.0px Arial}\n'
+            "p.p2 {margin: 0.0px; font: 12.0px 'Times New Roman'}</style></head><body>"
+            '<p class="p2">Body text of the supplement, long enough to be its main family by a good margin.</p>'
+            '<p class="p1">A. Author1*, <b>B. Author</b>2</p>'
+            '<p class="p2">More body text of the supplement, so that the larger type is the heading.</p></body></html>')
+    text, _, _ = convert_doc.html_sections(html)
+    assert "# A. Author1\\*, B. Author2" in text
+
+
 C = "\x07"
 PLAIN = ("Table 1 Ages\n"
          + C + "Age" + C + "1σ" + C + "" + C + C                       # header row, an empty third column
