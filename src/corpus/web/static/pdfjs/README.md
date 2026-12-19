@@ -18,7 +18,7 @@ at run time is kept:
 `wasm/openjpeg.wasm` is not the one in the package. That one uses
 WebAssembly relaxed SIMD, which Safari's WebKit (macOS 26.5, and so a Tauri
 window) refuses ("relaxed simd instructions not supported"): PDF.js then uses
-the JavaScript decoder, 5-6 times slower (0.9-1.7 s a page of `owen1842a`
+the JavaScript decoder, 5-6 times slower (0.9-1.7 s a page of Owen 1842
 against 0.16-0.19 s; 5.1 s against 0.87 s for a photographic plate). Ours is
 built from the same sources with `-mrelaxed-simd` left out, plain SIMD kept:
 
