@@ -1069,6 +1069,40 @@ def test_an_excerpt_of_two_page_runs_gives_each_run_its_own_numbers_and_counts_n
     printed.offsets.cache_clear()
 
 
+def test_a_page_number_inside_a_running_head_beats_citation_years(monkeypatch):
+    from corpus import printed
+    # olshevsky1991a: the page number sits between the two halves of the
+    # footer; the list's lines end in author years, and three of those had
+    # fitted one run (PDF 129 read as "1970"). printed = PDF - 5.
+    pages = {}
+    for n in range(120, 140):
+        year = f"Colbert & D. A. Russell, {1841 + n}"            # 1969 on PDF 128, 1971 on PDF 130 ...
+        foot = (f"Parainfraclass Archosauria Cope, 1869 {n - 5} Theropodomorpha nov." if n % 2 == 0
+                else f"Theropodomorpha nov. {n - 5} Mesozoic Meanderings #2")
+        pages[n] = [year, "text", foot] if n != 129 else [year, "text", "Mesozoic Meanderings #2"]
+    monkeypatch.setattr(printed, "edge_lines", lambda key: pages)
+    printed.offsets.cache_clear()
+    assert [printed.printed_page("k", n)["printed"] for n in (128, 129, 130, 131)] == ["123", "124", "125", "126"]
+    printed.offsets.cache_clear()
+
+
+@pytest.mark.parametrize("line, numbers", [
+    ("Page 15 of 54 O. W. M. Rauhut et al.", ["15"]),                      # the page count is not a page
+    ("Copyright # 2006 John Wiley & Sons, Ltd.", []),                      # Wiley's layer writes © as #
+    ("© 2004 NRC Canada", []),
+    ("3 0 LOWER CRETACEOUS STRATIGRAPHY, SOUTHEASTERN ARIZONA", ["3"]),    # OCR split "30": not the 0
+    ("Table 3 Continued.", []),
+    ("This file was generated 28 January 2025 at 00:46 UTC", []),
+    ("PLoS ONE | www.plosone.org 5 July 2009 | Volume 4 | Issue 7 | e6190", ["5"]),
+    (":PROF. SEELEY ON THE MAXILLARY BONE OF A NEW DINOSAUR, 439", ["439"]),  # a page after a comma
+    ("Suborder: Deinonychosauria Colbert & D. A. Russell, 1969", []),      # a year after a comma
+    ("0 S E S", []),                                                       # no page is numbered 0
+])
+def test_numbers_on_a_page_edge(line, numbers):
+    from corpus import printed
+    assert printed.numbers_on([line]) == numbers
+
+
 def test_footnote_markers_on_an_unnumbered_first_page_are_not_its_page_number(monkeypatch):
     from corpus import printed
     # sprinkel1999z: front matter that happens to end lines in 0 and 1, then

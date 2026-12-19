@@ -24,6 +24,26 @@ from corpus.pages import MARKER, segments
 from corpus.quotes import paper_paths
 
 NUMBER = re.compile(r"^(?P<a>[A-Z]{0,2}-?\d{1,4})\b(?![.,:]\d)|\b(?P<b>[A-Z]{0,2}-?\d{1,4})$")
+# A year after a comma at a line's end is a citation, not a page ("Colbert &
+# D. A. Russell, 1969" closing a page of a taxonomic list). A page after a
+# comma is real in old running heads ("... NEW DINOSAUR, 439"), so only years.
+CITED_YEAR = re.compile(r",\s*(1[6-9]\d\d|20[0-3]\d)$")
+# A number set between the two halves of a running head, on a page's first or
+# last line ("Parainfraclass Archosauria Cope, 1869 123 Theropodomorpha nov."):
+# after a word that is not a comma's, before a capitalised word.
+MIDDLE = re.compile(r"(?<=[^,\s] )(\d{1,4})(?= +[A-Z])")
+MIDDLE_MAX = 90                              # longer lines are text, not a running head
+# Not after a label ("Table 3 Continued", "Fig. 2 Map", a series "N. F. 22"),
+# a date's lead-in ("This file was generated 28 January 2025", BHL's cover;
+# a PLOS footer's "www.plosone.org 5 November 2009" is the page, so not months),
+# a copyright sign ("© 2004 NRC Canada"; Wiley's layers write "# 2009"), a dimension ("300 x 300 DPI"), and
+# not after digits alone ("3 0 LOWER CRETACEOUS ...", OCR splitting "30").
+NOT_MIDDLE = re.compile(r"(?:^[\d\s]+|(?:©|#|\(c\)|\bcopyright|\bx) |\b(?:tables?|figs?\.?|figures?|plates?|pls?\.|nos?\.|"
+                        r"vol\.|volume|number|issue|chapter|part|appendix|section|sample|locality|station|bed|unit|"
+                        r"level|zone|bd\.|band|heft|jahrg\.|f\.|ser\.|series|s\.|of|generated|on|received|accepted|revised|"
+                        r"published|downloaded) )$", re.I)
+# "Page 15 of 54" (Springer's article-numbered journals) names the page itself.
+PAGE_OF = re.compile(r"\bpage (\d{1,4}) of \d{1,4}\b", re.I)
 EDGE = 3                                     # lines looked at, at the head and at the foot
 
 
@@ -58,12 +78,25 @@ def edge_lines(key: str) -> dict[int, list[str]]:
 
 
 def numbers_on(lines: list[str]) -> list[str]:
+    """Numbers standing alone at a line's start or end, and one standing alone
+    inside the first or last line (edge_lines puts the page's own first and
+    last lines first and last)."""
     found = []
-    for line in lines:
+    for at, line in enumerate(lines):
+        stated = PAGE_OF.search(line)
+        if stated:
+            found.append(stated.group(1))
+            continue
         m = NUMBER.search(line)
-        if m and len(line) <= 120:
+        if m and len(line) <= 120 and not (m.group("b") and CITED_YEAR.search(line)):
             found.append(m.group("a") or m.group("b"))
-    return found
+        # also when the line ends in a number of its own ("... 122 Mesozoic
+        # Meanderings #2"): which one is the page, the pages around decide
+        if at in (0, len(lines) - 1) and len(line) <= MIDDLE_MAX:
+            inside = [m for m in MIDDLE.finditer(line) if not NOT_MIDDLE.search(line[:m.start()])]
+            if len(inside) == 1:                 # two would be a date or a count, not a page
+                found.append(inside[0].group(1))
+    return [n for n in found if split(n)[1] > 0]     # no page is numbered 0
 
 
 @lru_cache(maxsize=64)
