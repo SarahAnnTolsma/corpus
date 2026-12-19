@@ -560,9 +560,12 @@ AAPG_STAMP_RE = re.compile(
 # marker keeps it as one line of its own. Removed globally; the whole line,
 # from the optional ISSN/year/issue prefix to "Creative Commons License", is
 # its own gate, so prose quoting a Wiley URL is left alone.
+# Society journals download from a subdomain (agupubs., anatomypubs.), and an
+# early-view download has no year in the prefix ("19328494, 0, Downloaded
+# from ..."); both forms were missed until 2026-12-18.
 WILEY_STAMP_RE = re.compile(
-    r"^[ \t]*(?:[\dX]{8}, \d{4}, [^,\n]{1,10}, )?"
-    r"Downloaded from https://onlinelibrary\.wiley\.com/doi/\S+ (?:by [^\n]{1,200}?)?,? ?"
+    r"^[ \t]*(?:[\dX]{8}, (?:\d{4}, )?[^,\n]{1,10}, )?"
+    r"Downloaded from https://(?:[\w-]+\.)?onlinelibrary\.wiley\.com/doi/\S+ (?:by [^\n]{1,200}?)?,? ?"
     r"Wiley Online Library on \[\d{2}/\d{2}/\d{4}\]\. See the Terms and Conditions "
     r"\(https://onlinelibrary\.wiley\.com/terms-and-conditions\) on Wiley Online Library "
     r"for rules of use; OA articles are governed by the applicable Creative Commons "

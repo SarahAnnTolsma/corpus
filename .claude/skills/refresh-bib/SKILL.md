@@ -1,6 +1,6 @@
 ---
 name: refresh-bib
-description: Pull the latest open-paleo bib + refresh manifest; handle key renames/splits, check the counts, commit + push
+description: Pull the latest open-paleo bib + refresh manifest; handle key renames/splits, re-key held stubs the bib now names, check the counts, commit + push
 ---
 
 > **This checkout's own steps:** if `.claude/skills/refresh-bib/archive.md` exists, read it
@@ -8,7 +8,7 @@ description: Pull the latest open-paleo bib + refresh manifest; handle key renam
 > conventions) and is never part of the public repository; where it and this
 > file differ, it wins for this checkout.
 
-Refresh the local manifest from the upstream `open-paleo/data` bib. Resolves new keys, dropped keys, citation-metadata changes, and the recurring "split key" pattern (one citation key → two new chronologically-suffixed keys).
+Refresh the local manifest from the upstream `open-paleo/data` bib. Resolves new keys, dropped keys, citation-metadata changes, the recurring "split key" pattern (one citation key → two new chronologically-suffixed keys), and held stub keys that the bib has since given a key of its own.
 
 ## 1. Pull latest bib (if remote has new commits)
 
@@ -64,7 +64,7 @@ The script is **merge-safe**:
 - Marks orphan keys (in manifest but not in bib) as `in_bib=False` — does **not** delete them.
 
 Read the summary carefully. The fields to scan:
-- **New entries** — for each, classify by year:
+- **New entries** — a new key is not yet a missing paper: the paper may already be held under a stub key (§3a). Count the missing ones only after that check. For each that is still unheld, classify by year:
   - `<1900` → "1800s vision-OCR-direct" candidate when acquired (see the intake skill's Path B)
   - `≥1900` → standard marker-first path
 - **Dropped from bib** — if the key has on-disk artifacts (PDF/markdown), default to keeping as `in_bib=False`; only drop if it's a renamed-into-other-keys split (see §3) or genuinely wrong (user evict request).
@@ -84,7 +84,28 @@ The outcomes vary:
 - The old key had no artifacts: nothing moves, and both new keys start blank.
 - The artifact maps to the `a` key even though the orphan's cached citation describes the other paper.
 
-### Migration steps for each split where artifacts exist
+## 3a. Re-key held stubs the bib now names
+
+Run this after **every** refresh, whether or not it reported new entries:
+
+```bash
+./.runtime/venv/bin/corpus manifest stubs
+```
+
+A paper taken in before the bib carried it sits under a stub key (`{surname}{year}z`, `in_bib=False`, no citation). The bib later adds it under its own key (`...a`, `...c`), and the refresh, which matches by exact key, adds a blank entry beside the stub. Nothing in the refresh summary shows this: the paper is held and counted missing at once, and a later fetch or library request goes looking for a paper already on disk. One refresh added 40 keys of which 25 were held this way, and re-keyed only the one stub somebody remembered.
+
+`corpus manifest stubs` reads only. It compares every bib key that has no PDF with the opening of every held stub's markdown (and its `.original.md`), and with the citation or note the intake recorded, and prints `bib key | held as | test | moves with the key`:
+
+- `doi`, `title` — re-key. Still read the stub's first lines when the two keys differ in year, or when the stub's `acquisition.note` says it is an excerpt or a whole volume: a short excerpt taken for one passage stays an excerpt under the bib key, so say so in the commit message.
+- `words` — same surname and year, most of the title's words present. Read the stub's title before re-keying; two papers of one author and year can share most of their words.
+- `check` — the title is in the stub's first lines but the surname or year differs. Usually another paper quoting the title; sometimes a compound surname keyed differently. Re-key only after reading.
+- "Matched by more than one bib key" — the stub is one of them at most; read it.
+
+For each accepted pair, `{oldkey}` is the stub and `{newkey}` the bib key in the migration steps below. The stub's `acquisition.note` moves with it. Stored extractions and supplements move too (the last column says which stubs have them), so do the re-keys when no other session is writing to `extractions/`. Run `corpus manifest stubs` again afterwards: it should print only what you chose to leave.
+
+Report the outcome with the refresh: "N new keys: M already held as stubs and re-keyed, K missing".
+
+### Migration steps for each split or re-keyed stub where artifacts exist
 
 ```bash
 # Rename artifacts: git mv where the files are tracked (an archive that
