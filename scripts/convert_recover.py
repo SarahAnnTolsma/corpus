@@ -256,14 +256,22 @@ def apply(key: str, page: int, old: str, new_md: str) -> bool:
         print(f"   REFUSED: old page text occurs {md.count(old)} time(s) in {md_path.name}; "
               "the markdown was edited after conversion")
         return False
+    # Keep the white space around the old text: a cached read can start with
+    # blank lines, and without them the page's marker runs into its text and
+    # stops being a marker (paul2024a p. 71).
+    lead, trail = old[:len(old) - len(old.lstrip())], old[len(old.rstrip()):]
+    new_md = lead + new_md.strip() + trail
+    if not write_markdown(md_path, md.replace(old, new_md), old=md):
+        print("   REFUSED: the page markers would change; nothing written")
+        return False
     # A cache entry shaped like convert_vision's, so a later run of it
     # cache-hits this page instead of re-tripping the filter. Token counts are
-    # 0: the calls are accounted in the candidate, not the cache.
+    # 0: the calls are accounted in the candidate, not the cache. Written only
+    # once the markdown is, or the cache would no longer hold the page's text.
     vision_cache.write(CACHE_DIR / key, page - 1, {
         "prompt_id": PROMPT_ID, "model": DEFAULT_MODEL, "markdown": new_md,
         "input_tokens": 0, "output_tokens": 0, "cache_read": 0, "cache_write": 0,
         "cached_hit": False, "method": "recovered_nooverlap"})
-    write_markdown(md_path, md.replace(old, new_md), old=md)
     print("   applied")
     return True
 
