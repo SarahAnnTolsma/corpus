@@ -15,6 +15,9 @@ Year is not a reliable guide: post-1900 letterpress scans (a 1940s USGS paper re
 A non-zero text layer does not mean marker will work. A download cover can supply all of a PDF's text while the body is image-only (marker output under 100 B/page), or only page 1 can have a text layer, so marker stops mid-sentence and loses later tables.
 Print a per-page character count (pypdfium2 loop over `get_text_bounded()`) rather than a total. When `intake_qc.py` flags `likely_stub`, run `tail -c 300 markdown/KEY.md`: the head is the part with a text layer, so it always looks fine; truncation shows at the tail (a sentence ending in a colon).
 
+### Before cutting a cover page, look at it: a stamp can be a page's whole text layer
+In a Taylor & Francis download of a scanned article, the page after the cover carries "Published online DD Mon YYYY" in its margin, and that stamp is the page's only text: the scan beneath has no layer. A per-page character count (28 characters) makes it look like a stamp-only page, but it is the article's first page (title, authors, abstract). Giffin et al. 1987 lost p. 398 this way at intake and got it back the same day. Render every page you mean to cut (`corpus page image`, or pypdfium2 at a small scale) and cut only what the image shows is a cover; a text-layer count decides nothing on a scan. After a re-cut that shifts pages, run `convert vision --force`: the cache is keyed by page number, not content.
+
 ### 1900-1919 papers: decide by text-layer quality, not year
 BAMNH, RSC Transactions, Comptes Rendus and JSTOR-scanned plate-heavy monographs of this era usually need vision: small-caps misreads (`BarRnuM Brown`, `Pirate XLII` for Plate XLII, `Wdmonton`, `LawrencE`), rotated plate captions extracted as CID garbage, and plate-diluted B/page that trips `likely_stub`. Pre-flag them with `intake_acquire.py --vision-ocr`.
 US Government Printing Office products of the same era (USGS, Smithsonian) often have clean text layers, and marker handles them with almost no prose damage; vision there wastes money.
@@ -37,7 +40,7 @@ A scan photographed or copied two facing pages at a time arrives as landscape PD
 `qc_textlayer.py` reports a spread's text layer as UNUSABLE (about 4% agreement) whatever its quality, because the layer's reading order runs across both halves. Check instead with an order-free test: per PDF page, the share of the layer's words of six letters or more that occur in that page's markdown, then list the words missing from the whole file. On a scanner-OCR layer these are the layer's own misreads and the halves of hyphenated words; anything else is a real drop. Worked example: `galton1998z` (17 spreads and one plate page; only the first page's journal header and publisher footer were missing).
 
 ### Compressing oversized scans
-`scripts/pdf_compress.py KEY` re-renders pages to JPEG and steps `max_dim` down until under `--target-mb` (default 90, the LFS soft cap); after the dimension floor it lowers JPEG quality to a floor of 58. Always pass `--keep-source` with a path outside the repository (e.g. `--keep-source ../{key}-full.pdf`), because the source is uncommitted at intake. If a run fails, restore the source backup before re-running; never re-compress an already-compressed output.
+`scripts/pdf_compress.py KEY` re-renders pages to JPEG and steps `max_dim` down until under `--target-mb` (default 90, the LFS soft cap); after the dimension floor it lowers JPEG quality to a floor of 58. Always pass `--keep-source` with a path outside the repository, in the folder where you keep full sources and named so you can find the paper again (`"{Author} {year} - {short title}.pdf"`), because the source is uncommitted at intake. Not the folder above the repository: originals left there go unnoticed. If a run fails, restore the source backup before re-running; never re-compress an already-compressed output.
 Resolution loss costs vision OCR nothing as long as the long edge stays near 1568 px, because `convert_vision.py` caps pages there anyway.
 Order: compress, then `intake_acquire.py`, then convert. `intake_acquire.py` rebuilds the acquisition block and drops any `pdf_compression` annotation, so record the compression in the commit message.
 A compressed PDF has no text layer: route it to vision, not marker, regardless of year.
@@ -187,6 +190,8 @@ Publisher symbol ("Pi") fonts often claim WinAnsiEncoding with no /Differences o
 Glyph names cannot identify these, so the census compared shapes: for every font that sets no word in a paper, each character's rendered glyph was matched against reference symbols (ink trimmed to 32×32, plus ink height, width and baseline offset relative to the font size), and a pair was kept where the glyph matched a symbol better than itself in every sampled instance. Each kept (font family, character) pair was then read off a rendered crop in context; that table is `TABLE` in `src/corpus/repair/symbol_letters.py`. The repair replaces a character only where the markdown holds it between the same neighbours as the PDF, compared without whitespace, table pipes, emphasis or escapes (marker puts numbers in table cells and escapes "*"), and only in a font that sets no word in that PDF. It runs in `corpus repair all`, so new intakes get it. Glyphs that read as an en dash are the dash repair's, and the census's other big hits were curly quotes against straight ones and en dashes against "_": not faults. A pair added from one paper must be dry-run over every marker conversion before it is kept, because the table has no context: the University of Chicago Press fonts in richmond2020a gave Φ, δ, °, −, <, + and 2Θ's Θ, all confirmed on crops, but the same paper's decimal point (`AdvP4C4E51` ":") is the author separator in Springer bylines ("Canale · Scanferla"), so that one is left unmapped (2026-11-28; yan2007a's and vanitterbeeck2004a's decimals still read ":").
 Not in the table, so check by eye: a new hashed font name (`AdvTT…`, `AdvOT…`, `AdvPS…` are per typeset job) and any glyph whose crop was ambiguous at thumbnail size (`AdvPS480274` "B" is an open circle). `AdvP4C4E74`'s "0" doubled is a double prime, and the repair folds two into "″". Its `C24` tilde, which `corpus repair symbols` knows, can reach the markdown as a hyphen ("between -116 and 96 Ma", roberts2010a), where neither repair sees anything to fix.
 
+Greek letters in isotope notation go the same way, and the census missed them because a "d" before "13C" is a plausible letter: `AdvP3F4C13` (the font whose "m" is µ) sets δ as "d" and Δ as "D", so a stable-isotope paper reads "d13C" and "d18O" throughout (Ludvigson et al. 2015: 212 of them, plus 17 Δ; 2026-12-14). Both pairs are now in the table. Marker can split the glyph from its digits (`<sup>d</sup>18O`), and those the repair cannot place; fix them by hand on the pages the font is used, and leave the reference list alone, where a cited title's "d13C" is set in the text font and printed as a d. After a stable-isotope paper's intake, grep for `d13C`/`d18O` and render one.
+
 ### Marker files a paragraph that crosses a page break under the page it ends on
 A paragraph that starts at the foot of page N-1 and runs onto page N sits wholly under page N's marker in marker's output, so its opening lines cite one page too late (kacemi2026a: the El Bayadh paragraph, printed on p. 18, under 19). A census on 2026-11-25 found it in about 1,600 of 2,310 marker papers; vremir2014a happened to have none, which made it look like a one-off. Vision OCR reads one page at a time and already splits such paragraphs at the break. `corpus repair page-breaks` (`scripts/repair_page_breaks.py`) does the same for marker output, from the PDF's text layer: it splits after the longest run of whole words page N-1 holds, if the rest opens page N, and leaves anything else (headings, tables, openings found on several pages) alone. A translated paper is split in `.original.md` and the translation follows by sentence count. Run it after marker on every intake; `--report` writes each change (key, page, the text moved to the page before) for auditing citations by page. Not handled: captions, footnotes and affiliations marker reads out of order further down a page (about 1,000 paragraphs in the census), and floats placed several pages away.
 
@@ -262,6 +267,8 @@ Fix: conservative cleanup of named artifact classes only (rebuild the contents, 
 ### German *gesperrt*: two different failures
 German journals (Neues Jahrbuch, Palaeontographica, ZDGG) letterspace the systematic labels (`H o l o t y p e :`). (1) Bad scan OCR garbles letters and spacing (`Hoi 0 t y p e`, `o`->`0`): vision re-OCR fixes the letters. (2) The spacing is real typography, which vision reproduces faithfully: rejoin it afterwards with `corpus clean gesperrt --key K` (`clean_gesperrt.py`: space-deleting, all-or-nothing, dictionary-segmented), then normalise `^Label\s+:` to `^Label:`. `clean_despace.py` cannot help, since every token is a single letter.
 A dictionary-gated rejoin mis-segments letterspaced species epithets into common words: `p r o r i g e r` -> `pro rig er` (should be *proriger*). Letterspacing is how 19th-century journals set new names, so the damage lands on the most important words and nothing flags it. Read the dry-run list; a rejoin into 2-3 short common words is the tell. Fix taxon names by hand, and check first whether vision already de-letterspaced the text.
+Vision also writes a letterspaced phrase with one space everywhere, so the gaps between its words are lost (`D i e s e r F u n d p u n k t i s t`), and the cleaner then skips the run or splits it wrongly ("Be merk un gen" for Bemerkungen; Lange 1914: 34 proposed, all to be refused, 120 skipped). In a monograph the runs are a short list (section labels, a few names, a dozen sentences): collapse each run, count the distinct results, and supply the word gaps for the multi-word ones by hand.
+Better, ask for the gaps up front: with "write letterspaced words with their letters spaced and keep a double space between letterspaced words" in `--extra-context`, Dietrich 1914 came back with 248 of 253 runs separable (collapse single spaces, turn the double ones into word gaps, then fold the leftover double spaces). The same context line "transcribe exactly as printed, including misprints; do not modernise or correct" did not stop the read correcting the print's misprints ("Genetivendigung", "besetzes"); only the comparison with another OCR caught them.
 
 ### clean_despace.py guard details
 Beyond the CLAUDE.md description: `--apply` writes a `.despace.bak` before the atomic write. Guards block false merges across abbreviations ("see p."), units ("5 m in"), initials, split proper nouns ("the N odosauridae"), and three-token ambiguity ("for th e" → "for the", not "forth e"). A deny set plus a length gate of ≥5 characters (or a safe-short list) stops short words left over from line breaks. Splits where both halves are real words ("for amen" for "foramen") are left alone.
@@ -277,10 +284,14 @@ Vision also "corrects" historical spellings to modern forms (Trionycididae → T
 
 ### A born-digital CJK text layer is a full control for vision OCR
 Where marker keeps only the tables of a Chinese paper, vision is the conversion, but the born-digital text layer is still correct. `scripts/qc_textlayer.py` aligns them; on CJK pages it finds substitutions that change the anatomy (锄骨 vomer→颧骨 jugal, 肱骨 humerus→胫骨 tibia, 粗短 stout→细短 slender), formation names and author surnames, and eye-skips between repeated phrases that drop a sentence and print another twice. `scripts/repair_cjk.py` proposes the corrections, including a dash printed between two characters (中—晚期) read as 一 'one'. Apply small edits only where the context matches exactly, fix table cells by hand (cell order differs between the two), then re-translate. Reject layer typos (广范), variant forms (緑, 內), running heads, broken-font glyphs (鄄; 方方土 for 坤); 足庶 for 蹠, metatarsal, where vision reads 趾 'digit' instead and turns metatarsal tables into phalanx tables, so write 蹠 by hand and pairs aligned against different sentences or table cells. Some layers are no control at all: ciphered fonts (digits come out as `$"%`) mean checking on the image.
+With no text layer at all (an image-only Chinese scan), count the two-character bone terms ending in 骨 across the file and read the rare ones on the image. A misread is usually a rarer variant of a term the same file prints many times: Zhang 1988 had 颞骨 'temporal' for 颧骨 jugal (printed 12 times elsewhere) in the abbreviation list, and 上颞骨 for 上隅骨 surangular. A rare form used the same way on several pages (腭骨 beside 颚骨, 蹠骨 beside 跖骨, 颊板骨) is usually the printer's own usage; check one instance on the image and keep it.
 The same audit finds pages vision returned empty or cut short in any language: look for cache pages with `output_tokens` under ~50 on a page whose text layer is long. Correlation-chart pages get only a description from the general prompt; transcribe those in vertical strips at high resolution with a chart prompt and label the result.
 
 ### Verify vision OCR against the garbled text layer's number multiset
 Bad OCR mangles letters far more than digits, so the text layer you are replacing is still a control. Extract the catalogue-number pattern (tune the regex to the series) from the raw text layer and from the vision markdown and diff the Counters: text-layer-only = dropped content; vision-only = fabrication or a caption the layer shredded (look at the page).
+
+### Short eye-skips fall under `qc_textlayer.py`'s 8-word drop threshold: look for the join
+On a scan whose OCR layer is noisy, `qc_textlayer.py` only reports runs of 8 or more layer words missing from the vision page, and a shorter skip between two repeated phrases passes. Zils et al. 1995, p. 26 (2026-12-15): the print has "Sedimentmaterial aus den Mittleren und Oberen Saurierschichten, welche noch aus den Beständen der Grabung 1909-1913 stammt"; the read jumped from the first "aus den" to the second and lost the beds the material came from. Looser n-gram checks drown in the layer's own hyphen splits and misspellings (hundreds of hits on 14 papers). What finds a skip is its join: for each pair of positions a < b in the layer's word list (per page, line-end hyphens joined), flag where the vision page has the four words L[a-1] L[a] L[b] L[b+1] in a row while no three consecutive words of the stretch between them occur in the vision page. On 576 pages this gave about 150 hits, nearly all table cells read in another order, maps, running heads and download stamps, and the one real skip. Read the prose hits on the page.
 
 ### Image-only scan with no text layer: diff vision against tesseract word counts to find eye-skips
 When there is no text layer to use as a control, make one: render each page at scale 3, run `tesseract page.png - --psm 1`, and diff `Counter`s of `[A-Za-zÀ-ÿ]{5,}|\b\d{2,5}\b` per page (join `-\n` first). Tesseract-only words that are real words, not its own misreads, mark text vision dropped; vision-only words are mostly its `[FIGURE: …]` descriptions and restored diacritics. A spot-check of the taxon pages can pass while vision has skipped between repeated strings: one citation attached to the wrong genus, a 40-word passage with a measurement lost between two identical "et al., this volume" references. A vision-only specimen number is not proof of fabrication (it may be printed two lines below tesseract's nearby sentence); read the page before deleting.
@@ -464,9 +475,16 @@ On Elsevier accepted manuscripts with a table, marker can read the watermark one
 ### Word files: textutil drops automatic list numbering
 textutil (-> HTML -> markdownify) loses Word's automatic numbering, in both HTML and plain-text output. In a character list that is a real loss, because the matrix columns map to the numbers. After converting any .doc/.docx with a numbered list, count the items against what they index (matrix columns, figure references) before restoring numbers; if the counts disagree, do not guess. For .docx, the numbers can be rebuilt from `word/document.xml`: keep a counter per `numId`, starting at the level's `w:start`. A level with no `w:start` counts from 0 per the OOXML spec, which is how character-state lists match 0-based matrix codes. Check afterwards: characters complete, each state list 0..k, matrix width = character count.
 
+### Word files: tables textutil does not recognise, and split bold runs (2026-12-18)
+- A Word table textutil does not recognise comes out of its HTML as one paragraph per block of rows, the cell boundaries gone (Luo et al. 2014, Table 1: 473 zircon analyses run together, "320.7486" for spot 32, Th/U 0.7486). Its plain text (`textutil -convert txt`) still has Word's cell marks, `\x07`, one per cell and one more at each row end; where textutil does recognise a table, its plain text has tabs instead. `corpus convert doc --stem` reports such blocks and refuses `--apply`; `--cell-width W` rebuilds the tables from the marks. A row end and an empty cell are the same mark, so the check "every W-th mark is empty" also passes at every multiple of the true width, and at a smaller one when a column is empty throughout (9 and 18 both pass on Luo et al. 2014; 18 is right). Read a few rows of the plain text before choosing, and check the row count against the paper.
+- textutil closes and reopens `<b>` around every run that changes another property, even inside a word, and markdownify wrote `**a****nalysi****s**` (the index then holds word fragments) and `***Taurovenator*****.**`. The converter now joins such runs, and unwraps bold or italic holding only white space, which markdownify dropped with its space ("Examples ofconvex", "R.1985."). Seven supplements converted earlier were corrected on 2026-12-18 by taking the new markup only on lines whose text is otherwise unchanged, so hand repairs and extractions stay as they were.
+
 ### Spreadsheet supplements: `corpus convert sheet`, and chart sheets (2026-12-10)
 A .xls or .xlsx supplement is converted with `corpus convert sheet --stem {parent}-{name} [--apply]` (`scripts/convert_sheet.py`, `corpus.sheets`): one section and page marker per sheet (sheet N = page N), column letters as the header row and row numbers as the first column, displayed values in their cell formats, merged ranges as `{merged A1:B4}` in the top-left cell, hidden sheets, rows and columns included and named, cell comments listed after the table. The record (`tool: sheet-tables`) lists each sheet's size under `sheets`, and `large_sheets` names sheets over 200,000 characters.
 - Open .xls with `formatting_info=True`. Without it xlrd reports no merged cells, no number formats and no comments, and the conversion looks complete: a first pass over fowler2017a's S1 found 0 merged ranges where there are 660, and wrote "0.3" where the cell shows "± 0.3".
+- Text set in bold is written `**bold**` (2026-12-17); other font styles are not carried. A table can say by bold alone which rows it used: Ramezani et al. 2022, Table S2 ("Data used in date calculation are in bold") marks each date's grains only that way. Sheets converted before then lack the marks until converted again.
+- A filled cell holding a value is written with its colour after the value, `{fill #CCFFCC}` (2026-12-18), and the sheet's facts line counts the cells per colour. A colour can be the only record of a fact: Carrano et al. 2012's character table marks each character's first published use green and the characters new to that study yellow, and says so only in its caption. An .xlsx can store a fill as an index into the workbook's palette (Excel 97-2003 colours); before 2026-12-18 those were dropped as if unfilled. Sheets converted before then lack the marks until converted again.
+- A text label merged across every used column and alone in its rows (a title, a caption, a note) is written as `**A1:K1** (merged across the table): ...` above the table when it heads it, below when it ends it, and inside the table as one row with its other cells empty (`corpus.sheets._banners`, 2026-12-17). Before, it was repeated in every cell, so the first row of Chure et al. 2010's supplement S6 was eleven copies of a paragraph and the table judge took the column letters for the header.
 - A sheet can be a chart: coloured, merged blocks against an axis, few values (`corpus.sheets.is_chart`; `--chart SHEET` forces it). The table keeps the labels and their ranges and loses the picture, so the sheet is also drawn as page images into `supplementary/{stem}-chart.pdf`, a supplement of its own (`{stem}-chart`, `tool: sheet-chart`) that `corpus page image` and `corpus extract run --pages` read; the workbook's record names the sheet in `charts_not_transcribed`, which `corpus report outstanding` lists. The drawing is ours, from fills, merges, borders and text, not Excel's.
 - Check the type sizes before trusting the page count. fowler2017a's chart is set in 36-48 point type on a sheet about 27,000 points wide; at its own scale it came to 496 page images. The renderer scales a sheet so that its commonest type size is 8 points (14 pages), and narrows columns only if the sheet is still over twelve pages wide.
 - A sheet that freezes no rows needs `--header-rows N` for the heading rows to repeat on every chart page.
@@ -476,7 +494,7 @@ A .xls or .xlsx supplement is converted with `corpus convert sheet --stem {paren
 tapanila2013z p. 6 is a grid of 30 localities by 58 taxon columns, marked "1" where present, with rotated column heads. Marker fused and shifted its cells, and the vision read ran past the 16,000-token output limit (`NOT READ (output truncated)`), because every empty cell costs tokens. On a born-digital page the grid can be rebuilt exactly: take each character's box from the text layer (`textpage.get_charbox`), take the column positions from the rotated head labels (one x per label; read the label wording off the page image, since rotated glyphs come out of the layer interleaved), and assign each "1" to the nearest column. Check that the largest distance from a mark to its column is well under half the column pitch (here 1.8 pt against 6.9), and add a per-row list of the taxa present below the table, which is what a reader can use. A printed SUM column is a check on the source, not on the rebuild: eight of its thirty sums are one or two short of the marks the page shows.
 
 ### A long supplement with a character matrix: marker drops matrix lines by the page (2026-12-10)
-In jasinski2020a-supplemental-s2 (276 pages) marker left nine matrix pages with 58-97% of their lines missing and boxed others into tables; the table judge saw only the pages that had become tables. For a supplement with a matrix, find the matrix pages from the text layer (lines that are over 80% digits, "?" and "-") and rewrite those pages from the layer: taxon label, then the coding lines of each run joined into one backticked line; assert that the character count of the rewritten pages equals the layer's. A line-by-line or window comparison of the prose pages against the layer is noisy (headings, curly quotes, hyphenation) and showed no real loss there.
+In Jasinski et al. 2020's supplement S2 (276 pages) marker left nine matrix pages with 58-97% of their lines missing and boxed others into tables; the table judge saw only the pages that had become tables. For a supplement with a matrix, find the matrix pages from the text layer (lines that are over 80% digits, "?" and "-") and rewrite those pages from the layer: taxon label, then the coding lines of each run joined into one backticked line; assert that the character count of the rewritten pages equals the layer's. A TNT matrix whose rows run across pages (Cau et al. 2017's supplement, 1773 characters: the label shares a line with the first codings) keeps each page's codings under that page's marker, the run-on part headed "Label (continued)"; check every reassembled row against the `xread` width. Marker had left 41 of its 55 matrix pages empty. A line-by-line or window comparison of the prose pages against the layer is noisy (headings, curly quotes, hyphenation) and showed no real loss there.
 
 ## Extracting a figure image from a PDF: four traps
 
@@ -496,7 +514,7 @@ Scope: every table, whatever it holds. Ages were the reason for looking, but spe
 
 `corpus qc tables --judge` / `--judge-all` (`corpus.table_judge`) sends the page image and one markdown table to a model and gets damaged / minor / matches with a one-line reason. Measured on 43 tables whose labels were checked against page images (16 damaged): Sonnet 5.5 caught 15, 1 false alarm, $0.012 a table; Haiku 5.5 with thinking left on caught 14, 1 false alarm, $0.0008 a table; Haiku with thinking off caught 11 with 8 false alarms (not usable). On 280 more tables judged by both, Haiku called damaged 82 of the 101 Sonnet did (13 of the other 19 it called "minor"). The judge sees damage a reader of the markdown cannot: lost check marks (li2026a p. 16), a dropped row (sciscio2017a p. 5), a misread name in a vision conversion (molina-pérez2019a p. 263).
 
-Sonnet's rates on random samples: flagged marker tables 70 of 110 damaged; unflagged marker tables 27 of 100 (age-relevant kinds) and 20 of 80 (other kinds), about a quarter of those being contents and index pages; vision tables 3 of 30 flagged, 1 of 40 unflagged. A verified unflagged case: aoki2014z p. 7, radiometric dates shifted one row. In a batch of old USGS scans marker damaged 44 of 50 tables (fassett1971z, reeside1924a).
+Sonnet's rates on random samples: flagged marker tables 70 of 110 damaged; unflagged marker tables 27 of 100 (age-relevant kinds) and 20 of 80 (other kinds), about a quarter of those being contents and index pages; vision tables 3 of 30 flagged, 1 of 40 unflagged. A verified unflagged case: Aoki et al. 2014, p. 7, radiometric dates shifted one row. In a batch of old USGS scans marker damaged 44 of 50 tables (Fassett & Hinds 1971, Reeside 1924).
 
 Judge limits: it compares one table with its page, so text printed beside the table reads as "missing" (reeside1924a p. 65, maxwell1967a p. 95: check before repairing); a table filed under the wrong page marker reads as "not on this page"; a translated paper must be judged in its original (`qc tables` does this); and it sees only what the converter made into a table. A measured section left as running text, and misread letters in a scan-OCR layer ("irtland", "aashoibito" in baltz1966a), are outside it: those papers need a whole vision conversion.
 
@@ -514,7 +532,7 @@ A second call of `table_judge.judge_all` in one process printed "Event loop is c
 
 ### Table clean-up: what the Kirtland lists taught (2026-12-09)
 - A list of older papers costs more than the first batch suggested: 114 papers, $19.47 ($0.17 a paper), because 19 had a scan-OCR layer and a damaged page and were converted whole ($0.14-1.83 each).
-- **Exclude papers already cleaned at intake** (`--exclude`): the batch re-converted fassett1971z whole and replaced a hand-corrected page. A whole conversion discards hand corrections; restore them from git (`git show HEAD:markdown/K.md`) page by page.
+- **Exclude papers already cleaned at intake** (`--exclude`): a batch re-converted a paper whole and replaced a hand-corrected page. A whole conversion discards hand corrections; restore them from git (`git show HEAD:markdown/K.md`) page by page.
 - **A table caption with no table** (`tables.captions_without_table`): marker sometimes keeps "TABLE 13. ..." and omits the body (sullivan2006a p. 2). The judge sees no table, so nothing is flagged. 87 marker papers, 140 pages across the corpus on 2026-12-09; the batch command now repairs such pages.
 - "numbers in the text layer N/M" is only evidence where the page's layer has numbers; pages whose tables are images have none (jones2026c), and the repair now says so instead of printing 0/M.
 - A translated paper that is re-OCR'd: delete `K.original.md` and `.runtime/cache/translation/K/original.md`, then `convert_translate.py --key K --src-lang LANG`, or the old original stays beside the new text (dias-brito2001a).
@@ -526,6 +544,11 @@ butler2008b pp. 36-39 (data matrix, 6 blocks of 10 symbols by 47 taxa): the page
 The "numbers in the text layer" figure caught these (121/279 on p. 37) but also fires on pages whose tables are images (mori2009a p. 106, checked by eye: the read is exact). Read the figure together with how many numbers the layer has.
 
 Other things the page repair cannot do, seen in the unresolved pages: a rotated presence chart of 60-80 columns (sprinkel2012a p. 16, díez-canseco2014a p. 5: marks land in neighbouring columns); a table too long for one read (16,000 output tokens: lee2010b p. 6, stephenson1914a pp. 37-38), where every retry is paid for and not cached; a paper whose markdown lacks markers for some pages (alexander2007a has 55 markers for 129 pages).
+
+### A translation run that fails fast has usually lost the API, not the text (2026-12-13)
+`convert_translate.py` counts failed chunks (`FAILED 112c · NOT_WRITTEN`) but prints no reason, and `.runtime/logs/translation.jsonl` records only the count. Chunks that all fail within seconds of a rerun were refused before reaching the model: an exhausted API credit balance returns `400 invalid_request_error ... credit balance is too low` for every request. Find the reason by calling `translate_chunk` on one missing chunk from a short script (with `chunk_plan` on the markdown) before changing anything. Nothing is lost: the cached chunks stay, the markdown is not written, and a rerun after the cause is fixed sends only the missing chunks.
+
+The same run (French, 1970s typescript monographs) left the first fragment of a page untranslated where the sentence ran on from the page before ("rer le centre de symétrie...", sometimes with a "[Note: the first line is a fragment]" or the paragraph twice). `corpus qc translations` reports these as `source-para(p. N)` and `repeat(p. N)`. They are short enough to translate by hand. Also check names broken across a page by hyphenation: "*Penta-*" at the foot of one page and "sauropus erectus" at the top of the next came back as a separate genus, *Sauropus erectus*.
 
 ### Translated papers: repair the original, translate only those pages again (2026-12-10)
 `corpus repair table-pages` on a translated key replaces the pages in `K.original.md`, then `corpus convert retranslate --key K --pages ...` translates exactly those pages into `K.md` (the translator already works one page at a time, so nothing else moves). `corpus repair tables-batch --translated` does both; a translated paper that needs a whole conversion is held, not converted. Trial on 15 papers: $2.70 in all; judging $0.005 a table, page reads $0.055 a page, translation $0.027 a page (Korean and Chinese about $0.035); 7 clean, 7 repaired (18 pages), 1 held (nessov1997a, a 269-page Russian scan). New chunks are cached as `chunk-pNNNN-J.json`; `corpus qc translations` matches chunks by text, so it reads them.
@@ -546,6 +569,12 @@ quoted row can stand on its own:
   say so in a bracketed note at the top ("page N is the Nth section").
   Without markers every statement read from the file has page null. Check
   that the text is unchanged apart from markup (457,506 characters both ways).
+  A font family other than the body's is not always a heading: in
+  the Word supplement of Butler et al. 2007 the only other family is Courier New, for
+  the 27 rows of the character matrix, which became 27 headings and 27 pages.
+  Monospace families are now never headings and their paragraphs are kept as
+  code blocks with their spacing (2026-12-17). textutil's HTML `<title>` is
+  the file's title property ("Characters for Proc"), not text: dropped.
   That file transcribes the comment boxes of the chart workbook, so each
   level 3 heading also carries `{chart cell X}`, matched on the first 60
   letters of the comment text (412 of 419 sections matched).
@@ -561,7 +590,7 @@ quoted row can stand on its own:
 - **Ditto marks are resolved** from the row above and marked `{ditto}`; the
   note above the table says so. A table continued on a second page whose
   first row is a data row gets a note that it is not a heading row.
-- **A table printed across two facing pages** (`roberts2013z` Table 6.1: the
+- **A table printed across two facing pages** (Roberts et al. 2013, Table 6.1: the
   sample columns on p. 6, the age columns on p. 7, 36 rows each) is joined row
   by row under the first page's marker, with a note under each marker. The
   table judge passes each half, and `qc tables` has no sign for it: look for
@@ -592,13 +621,93 @@ and `repair table-pages --apply` then records "pages repaired".
   notation from enlarged crops, following each horizontal line to the two or
   more stems it joins.
 - A vision read of a table of names passes the number check and the judge
-  with a wrong word in it (`fassett2000z`: "Meridian" for "Amoco" on p. 111,
+  with a wrong word in it (Fassett 2000: "Meridian" for "Amoco" on p. 111,
   "FSL" for "FNL" on p. 108; the judge caught one of the two). On a
   born-digital paper compare word counts between the cached read and the
   page's text layer: a word the read has more often than the layer is a
   substitution. Ligature splits ("fi gure") and running heads account for
   the rest of the difference.
 - Marker sets every paragraph of some scans' text layers in bold
-  (`butler1985z`, a JSTOR-style scan with a good OCR layer). Unwrap lines that
+  (Butler & Lindsay 1985, a JSTOR-style scan with a good OCR layer). Unwrap lines that
   are bold from end to end and the `** **` joins inside paragraphs; headings
   and the reference list keep theirs.
+
+## A born-digital paper marker cannot hold in memory; long lists of names by vision (2026-12-11)
+
+Fassett 2009 (Palaeontologia Electronica 12.1.3A, 146 pages, appendix
+pages up to 1700 x 2200 pt) drove marker to 14 GB twice, the second time with
+`--low-memory`. No page holds a large raster image, so the cause was not
+found. Convert such a paper by vision and use its text layer as the control.
+
+Vision reads the prose well and the 34 appendix tables of pollen names badly,
+and the table judge sees only some of it:
+
+- **Names are "corrected" or misread** (Polypodiites for Polypodiidites,
+  Tyrannosaurid where the paper prints Tyranosaurid, one invented genus). Per
+  page, a word the read has that the layer lacks, with exactly one layer-only
+  word within two letters of it, is replaced by the layer's word. Restrict
+  this to the table pages: on prose pages the layer-only words are figure
+  lettering and it would damage running text.
+- **Numbers**: compare the multiset of numbers on each table page with the
+  layer and look at every difference (here 22 read as 14, D3803 as D5803,
+  1975 as 1976, "Aquila 36 C" as "35 C").
+- **A wide presence grid** (p. 120, 25 depth columns): the re-read is cut off
+  at the token cap. Keep the first read's rows and check every cell by the
+  x position of each mark in the text layer against the column centres
+  (cluster the marks' centres); 5 of 90 rows had a mark one column off.
+  Match rows by name in printed order with a short look-ahead, since names
+  repeat.
+- **A list table whose entries are coloured** (p. 146): rebuild from character
+  boxes, lines by vertical centre (merge within 6.5 pt at a 12 pt pitch, since
+  superscripts shift a line's centre), and take each entry's colour from the
+  text objects' fill colour (`FPDFPageObj_GetFillColor`), not from sampled
+  pixels, which came out two rows off.
+
+## Book excerpts: the front-matter cleaner cuts the copyright block (2026-12-11)
+
+`clean_frontmatter.py --apply` removed the "Copyright © YEAR by … / Published
+by …" paragraph from the copyright pages of two book excerpts (Glut 1972,
+Lambert 1983). In an excerpt kept for its front matter that paragraph is the
+evidence for the publication year. After running the cleaner on a vision
+conversion, compare the markdown's paragraphs with the cached page reads
+(`.runtime/cache/vision/KEY/page-NNNN.json`, field `markdown`) and put back
+any that went missing; or leave the cleaner off book excerpts.
+
+## Internet Archive scans: sideways captions come out upside down (2026-12-13)
+
+Berkey & Morris 1927 (archive.org
+`geologyofmongoli00berk`) has a clean OCR text layer, and marker kept the body
+text intact, but every figure printed sideways (the long route sections) came
+out of the layer read upside down, letters mirrored: "Jo" for "of", "pue" for
+"and", "ay}"/"oy}"/"94}" for "the", as in `'SSoupory} Jojve13 yonur Jo pue`.
+`corpus qc garbage` flagged only 2 of the 9 chapters affected, and intake_qc
+none. What found all 34 pages was counting lines with two or more of those
+tokens as whole words:
+`(?<![A-Za-z])(Jo|pue|ay\}|oy\}|94\}|ayy|ay\]|jo)(?![A-Za-z])`.
+`corpus repair table-pages --key K --pages N --apply` re-reads such a page by
+vision (about $0.01 a page) and is accepted when the page has no table; the
+captions came back in their own orientation. Lines flagged for unknown words
+alone were mostly place names (Djadokhta, Ongin Gol, Uskuk) and were right.
+The contents, plate and figure lists and the bibliography all became broken
+tables under marker (56 of 132 pages of the book key), so that part was read
+whole by vision with an instruction to write such lists one entry per line
+and a bibliography one entry per paragraph ($1.69, no tables left).
+
+## Translating a paper with blank pages: the model's reasoning can leak into the output (2026-12-14)
+
+Wichmann 1927 (a paper with 20 plates and their blank versos) was
+translated with each blank page as its own chunk, `[empty page N]`, about
+20 characters. Three of those chunks came back with the model's reasoning
+in front of the marker ("thinking The input is just "[empty page 55]"…",
+an empty `<invoke name="think">` block), and one text chunk started with
+an untranslated fragment, "[Translation]" and "I apologize, that was an
+error". `corpus qc translations` reported only the untranslated paragraph:
+the leaked chunks were 11-15 times their expected length in `--verbose`,
+but a 20-character chunk is too short for the length test to flag. After
+translating a paper with many blank or image-only pages, grep the result
+for `^thinking `, `<invoke`, `I apologize` and `[Translation]`, and read
+any chunk `--verbose` lists far above 1.0, however short.
+
+## A wide distribution chart the table repair cannot read: by hand, checked by its own summary (2026-12-18)
+
+P. 30 of Sheng et al., on the age of the Mesozoic red beds and coal measures of Sichuan and Yunnan, a sideways chart of 25 ostracod and charophyte taxa against 23 localities grouped by unit, came back from vision with only its name column, and `corpus repair table-pages` held the re-read back. Reading it by eye works: render the page at 400 dpi with pypdfium2, turn it upright (PIL `rotate(90, expand=True)` for a table printed with its top at the right), and cut it into strips of five to nine columns, pasting the row-label column to the left of each strip, so every mark is read against its row name. Most such charts end in summary columns (here "combined comparison" by region). Check them against the union of the locality columns they summarise. Two of three matched cell for cell, which confirms the reading. The third left out two taxa its own locality columns mark: that is the paper's own omission. Keep it as printed and say so under the table. The table judge could not settle a table this wide (its answer ran out mid-reason, verdict "unclear"), so the union check is the evidence. Write the chart as HTML, with spanned header rows for region, unit, county and locality.

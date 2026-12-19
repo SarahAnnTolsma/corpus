@@ -5,7 +5,9 @@ List the extractions for a subject across all papers
 (`corpus extract find --question NAME --subject NAME`).
 
 --question   the question's name, or its file (the file's version then
-             decides which extractions are stale)
+             decides which extractions are stale; a value ending
+             in .json or holding a "/" that is not a file is an error, for
+             --subject too)
 --subject    the subject's slug, or its file (extractions made with other
              content for the same slug are then stale)
 --context    the subject's context file as it is now (extractions made under
@@ -16,8 +18,15 @@ List the extractions for a subject across all papers
 --statements include each current extraction's statements (not the
              statements of image-only reads, which are kept apart: see them
              with `corpus extract show --key K`)
+--with-replaced  with each current extraction, the statements of the
+             extraction it replaced (the newest one superseded by it), under
+             "replaced": to compare a re-read with the read before it, as
+             after a text repair made the earlier one stale
 --keys FILE  only these papers (JSON array or one per line); the ones with
              no current extraction are listed under "without_current"
+--trial NAME the runs of this trial (extract run --trial) instead of the
+             extractions, in the same form: "current" is the newest
+             complete run of each paper in the trial
 
 "current" holds only current extractions, at most one per paper. Superseded,
 stale, incomplete and evicted ones are listed under "not_current" with their
@@ -43,8 +52,15 @@ def main() -> int:
     ap.add_argument("--context")
     ap.add_argument("--depth", choices=("full", "tail", "custom"), help="only extractions made at this depth")
     ap.add_argument("--statements", action="store_true")
+    ap.add_argument("--with-replaced", action="store_true")
     ap.add_argument("--keys")
+    ap.add_argument("--trial")
     args = ap.parse_args()
+    for flag, value in (("--question", args.question), ("--subject", args.subject)):
+        # A name is a bare word; anything that reads as a path must be a file that exists.
+        if (value.endswith(".json") or "/" in value) and not Path(value).is_file():
+            print(f"{flag} {value}: no such file (give the file's path, or the bare name)", file=sys.stderr)
+            return 1
     try:
         known = extract.latest()
         name, subject, slug = args.question, None, args.subject
@@ -68,7 +84,9 @@ def main() -> int:
             wanted = [nfc(line.split("#", 1)[0].strip()) for line in text.splitlines() if line.split("#", 1)[0].strip()]
 
     current, other = [], []
-    folders = sorted(extract.DIR.glob(f"*/{name}.{slug}.*")) if extract.DIR.is_dir() else []
+    replaced: dict[tuple, list] = {}       # (key, id of the extraction that replaced them) -> folders
+    pattern = f"*/{extract.TRIALS}/{args.trial}/{name}.{slug}.*" if args.trial else f"*/{name}.{slug}.*"
+    folders = sorted(extract.DIR.glob(pattern)) if extract.DIR.is_dir() else []
     for folder in folders:
         ident = (read_json(folder / "request.json", {}) or {}).get("identity") or {}
         if ident.get("question") != name or ident.get("subject") != slug:
@@ -82,10 +100,20 @@ def main() -> int:
         if row["status"] == "current":
             current.append(row)
         else:
+            if args.with_replaced and row["status"] == "superseded":
+                replaced.setdefault((row["key"], row.get("by")), []).append(folder)
             row.pop("statements", None)
             row.pop("fields", None)
             other.append(row)
-    out = {"question": name, "subject": slug, "current": current, "not_current": other}
+    for row in current if args.with_replaced else []:
+        earlier = replaced.get((row["key"], row["id"]))
+        if earlier:
+            before = extract.describe(max(earlier, key=lambda f: f.name), known=known, subject=subject,
+                                      context=context, statements=True)
+            row["replaced"] = {k: before.get(k) for k in ("id", "status", "reason", "depth", "created",
+                                                          "fields", "disagreements", "statements")}
+    out = {"question": name, "subject": slug, **({"trial": args.trial} if args.trial else {}),
+           "current": current, "not_current": other}
     if wanted is not None:
         have = {row["key"] for row in current}
         out["without_current"] = [k for k in wanted if k not in have]

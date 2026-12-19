@@ -30,6 +30,7 @@ import hashlib
 import os
 import json
 import re
+import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -44,12 +45,14 @@ from corpus.io import atomic_write_json, atomic_write_text, read_json
 DIR = ROOT / "extractions"
 MANIFEST = ROOT / "manifest.json"
 TOKEN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+PAPER_TOKEN = re.compile(r"\{\{\s*paper\s*\}\}")
 QUOTE_PATH = re.compile(r"^([A-Za-z_][\w]*)\[\]\.([A-Za-z_][\w]*)$")
 # A reference or citation field: on the statement ("statements[].reference_entry")
 # or on the items of a list inside it ("statements[].cited_works[].reference_entry").
 WORK_PATH = re.compile(r"^([A-Za-z_]\w*)\[\]\.(?:([A-Za-z_]\w*)\[\]\.)?([A-Za-z_]\w*)$")
 SHARED_READS = 0.80            # below this share of statements in common, read once more
 MAX_READS = 3
+FOLLOW_WAIT = 15 * 60         # longest a read waits for the first read's response to begin
 SAME_QUOTE = 0.80              # share of the shorter quote's word 5-grams found in the longer
 MIN_CONTAINED = 25             # folded characters: a shorter quote inside a longer one is the same
 # The two depths a paper is read at. full: cited papers, defining papers and
@@ -119,9 +122,31 @@ def load_question(path: str | Path) -> dict:
     for token in TOKEN.findall(question["prompt"]):
         if token not in ("context", "page_marker", "paper") and not token.startswith("subject."):
             raise Problem(f"{path}: unknown token {{{{{token}}}}} in the prompt")
-    if "{{paper}}" not in re.sub(r"\{\{\s*paper\s*\}\}", "{{paper}}", question["prompt"]):
-        raise Problem(f"{path}: the prompt has no {{{{paper}}}} token")
+    for token in TOKEN.findall(question["system"]):
+        if token != "paper":
+            raise Problem(f"{path}: the system text may hold only the {{{{paper}}}} token, not {{{{{token}}}}}")
+    held = {where: len(PAPER_TOKEN.findall(question[where])) for where in ("system", "prompt")}
+    if sorted(held.values()) != [0, 1]:
+        raise Problem(f"{path}: the {{{{paper}}}} token must stand once, in the system text or in the prompt "
+                      f"(system {held['system']}, prompt {held['prompt']})")
     return question
+
+
+def paper_in(question: dict) -> str:
+    """"system" or "prompt": where the question puts the paper. In the system
+    text the paper comes before the question, and every read of the paper
+    under this question (each read, each subject, a --pages read) shares one
+    prompt-cache entry; at the end of the prompt (the first layout) it
+    follows the subject and question, so only reads of one request share it."""
+    return "system" if PAPER_TOKEN.search(question["system"]) else "prompt"
+
+
+def messages(question: dict, prompt: str, paper: str) -> tuple[str, str]:
+    """(system text, user message) for one read: `prompt` is render()'s
+    output, `paper` the text that takes the {{paper}} token's place."""
+    if paper_in(question) == "system":
+        return PAPER_TOKEN.sub(lambda _: paper, question["system"]), prompt
+    return question["system"], prompt.replace("{{paper}}", paper)
 
 
 def load_subject(path: str | Path) -> dict:
@@ -215,7 +240,7 @@ def book_references(key: str, question: dict) -> dict | None:
     The book's manifest entry gives the list's place in the book's markdown:
     "reference_list": {"from_page": N, "to_page": M} (PDF pages).
     """
-    if literature.HEADING not in question.get("prompt", "") + question.get("prompt_template", ""):
+    if literature.HEADING not in "".join(question.get(name) or "" for name in ("system", "prompt", "prompt_template")):
         return None
     for book, entry in (read_json(MANIFEST, None) or {}).items():
         where = entry.get("reference_list")
@@ -331,10 +356,44 @@ def identity(key: str, question: dict, subject: dict, context: list[str]) -> dic
 # ---------------------------------------------------------------- status
 
 def extraction_folders(key: str) -> list[Path]:
+    """The paper's extractions. Trials are not among them (trial_folders)."""
     folder = DIR / key
     if not folder.is_dir():
         return []
     return sorted(p for p in folder.iterdir() if (p / "request.json").is_file())
+
+
+# A trial is a run stored apart from the paper's extractions: under
+# extractions/{key}/trials/{name}/, never counted with them, so it neither
+# replaces an extraction nor answers a request. For comparing a model or
+# effort with the stored reads (`extract run --trial NAME --model haiku`).
+TRIALS = "trials"
+TRIAL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def trial_folders(key: str, trial: str) -> list[Path]:
+    return extraction_folders_in(DIR / key / TRIALS / trial)
+
+
+def extraction_folders_in(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if (p / "request.json").is_file())
+
+
+def key_of(folder: Path) -> str:
+    return ((read_json(folder / "request.json", {}) or {}).get("identity") or {}).get("key") or folder.parent.name
+
+
+def trial_of(folder: Path) -> str | None:
+    return (read_json(folder / "request.json", {}) or {}).get("trial")
+
+
+def family_folders(folder: Path) -> list[Path]:
+    """The folders an extraction is counted with: the paper's extractions,
+    or for a trial the paper's runs in the same trial."""
+    trial = trial_of(folder)
+    return trial_folders(key_of(folder), trial) if trial else extraction_folders(key_of(folder))
 
 
 def latest() -> dict:
@@ -351,7 +410,7 @@ def siblings(folder: Path) -> list[tuple[str, Path, dict]]:
     included, oldest first: (created, folder, identity)."""
     mine = (read_json(folder / "request.json", {}) or {}).get("identity") or {}
     out = []
-    for other in extraction_folders(folder.parent.name):
+    for other in family_folders(folder):
         request = read_json(other / "request.json", {}) or {}
         ident = request.get("identity") or {}
         if (ident.get("question"), ident.get("subject")) == (mine.get("question"), mine.get("subject")):
@@ -478,13 +537,13 @@ def record_status(folder: Path, state: dict) -> None:
     if stored != wanted:
         result.update(wanted)
         store(folder / "result.json", result)
-        write_index(folder.parent.name)
+        write_index(key_of(folder))
 
 
 def still_verbatim(folder: Path) -> dict:
     """How many of a stale extraction's quotes are still in the paper."""
     result = read_json(folder / "result.json", {})
-    parts = quotes.paper_parts(folder.parent.name)
+    parts = quotes.paper_parts(key_of(folder))
     rows = [s for s in result.get("statements", []) if not s.get("from_image")]
     return {"quotes": len(rows), "still_verbatim": sum(quotes.check(parts, s["quote"])["found"] for s in rows)}
 
@@ -723,13 +782,15 @@ def shared(question: dict, answers: dict[int, dict]) -> float:
 
 # ---------------------------------------------------------------- running
 
-def find_existing(key: str, ident: dict) -> list[Path]:
-    return [f for f in extraction_folders(key) if read_json(f / "request.json", {}).get("identity") == ident]
+def find_existing(key: str, ident: dict, trial: str | None = None) -> list[Path]:
+    folders = trial_folders(key, trial) if trial else extraction_folders(key)
+    return [f for f in folders if read_json(f / "request.json", {}).get("identity") == ident]
 
 
-def new_id(key: str, question: dict, subject: dict) -> str:
+def new_id(key: str, question: dict, subject: dict, trial: str | None = None) -> str:
     stem = f"{question['name']}.{subject['slug']}.{date.today().isoformat()}"
-    taken = {f.name for f in (DIR / key).iterdir()} if (DIR / key).is_dir() else set()
+    home = DIR / key / TRIALS / trial if trial else DIR / key
+    taken = {f.name for f in home.iterdir()} if home.is_dir() else set()
     for suffix in [""] + list("bcdefghijklmnopqrstuvwxyz"):
         if stem + suffix not in taken:
             return stem + suffix
@@ -744,7 +805,7 @@ def depth_of(folder: Path) -> str:
 def run(key: str, question: dict, subject: dict, context: list[str], *, pages: list[int] | None = None,
         depth: str = "full", reads: int | None = None, again: bool = False, demote: bool = False,
         no_context: bool = False, model: str | None = None, effort: str | None = None,
-        supplied: dict | None = None, image_only: bool = False) -> dict:
+        supplied: dict | None = None, image_only: bool = False, trial: str | None = None) -> dict:
     """Run (or find, or finish) the extraction for one request.
 
     A request at a depth is answered, with no call, by the paper's current
@@ -768,6 +829,12 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
     statements are kept apart under the result's "image_only_reads", never
     among the extraction's statements.
 
+    With `trial`, the run is stored apart (TRIALS): it is found, finished
+    and made only among the paper's runs in that trial, and it changes
+    nothing else: no extraction is superseded or answered by it, and the
+    question, subject and context it was given are not recorded as the
+    latest. The rules on context still apply.
+
     `model` or `effort` override the depth's settings (tests); the
     extraction is then recorded as depth "custom" and answers only the same
     custom request. `reads` overrides the number of reads without changing
@@ -779,6 +846,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
     """
     if depth not in DEPTHS:
         raise Problem(f"depth must be one of {', '.join(DEPTHS)}")
+    if trial is not None and not TRIAL_NAME.fullmatch(trial):
+        raise Problem("a trial's name is lower-case letters, digits and hyphens")
     base = DEPTHS[depth]
     custom = (model or base["model"], effort or base["effort"]) != (base["model"], base["effort"])
     settings = {"depth": "custom" if custom else depth, "model": model or base["model"],
@@ -805,7 +874,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
         known["subjects"][slot] = ident["subject_sha256"]
         if context:
             known["contexts"][slot] = ident["context_sha256"]
-        store(DIR / "latest.json", known)
+        if not trial:                            # a trial records nothing as the latest
+            store(DIR / "latest.json", known)
 
         def answers(candidate: Path) -> bool:
             """Was this extraction made at a depth that satisfies the request?"""
@@ -816,7 +886,7 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             return RANK[made.get("depth", "full")] >= RANK[depth]
 
         folder, state = None, None
-        for candidate in reversed(find_existing(key, ident)):
+        for candidate in reversed(find_existing(key, ident, trial)):
             state = status(candidate, known=known)
             recorded = read_json(candidate / "request.json")["files"]
             same_text = [f["folded_sha256"] for f in recorded] == [f["folded_sha256"] for f in files]
@@ -834,14 +904,15 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
                 break
         if folder is None:
             state = None
-            if depth == "tail" and not custom and not demote:
+            if depth == "tail" and not custom and not demote and not trial:
                 made = [other for _, other, _ in siblings_of(key, ident) if usable(other)]
                 if made and depth_of(made[-1]) == "full":
                     raise Problem(f"{key} was read at full depth ({made[-1].name}, no longer current): "
                                   "run it again at full depth, or pass --demote to replace it with a tail read")
-            folder = DIR / key / new_id(key, question, subject)
+            home = DIR / key / TRIALS / trial if trial else DIR / key
+            folder = home / new_id(key, question, subject, trial)
             store(folder / "request.json", {
-                "id": folder.name, "identity": ident, "created": now(),
+                "id": folder.name, "identity": ident, "created": now(), **({"trial": trial} if trial else {}),
                 "question": {k: v for k, v in question.items() if k != "prompt"},
                 "prompt": prompt, "prompt_template": question["prompt"],
                 "subject": subject, "context": context, "files": files,
@@ -849,8 +920,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             write_index(key)
 
     parts = paper_parts(key, question)
-    full_prompt = prompt.replace("{{paper}}", paper_text(key, question)) if parts is None else None
-    prompts = [prompt.replace("{{paper}}", part["text"]) for part in parts] if parts else [full_prompt]
+    full_prompt = messages(question, prompt, paper_text(key, question)) if parts is None else None
+    prompts = [messages(question, prompt, part["text"]) for part in parts] if parts else [full_prompt]
     ran = 0
     if not (folder / "result.json").is_file():
         store(folder / RUNNING, {"pid": os.getpid(), "started": now()})
@@ -862,9 +933,9 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             (folder / RUNNING).unlink(missing_ok=True)
     if pages and image_only:
         listed = ", ".join(map(str, pages))
-        bare = prompt.replace("{{paper}}", f"[The paper's text is not supplied for this read. Only the attached images of "
-                                           f"PDF page{'s' if len(pages) > 1 else ''} {listed} are supplied: report only "
-                                           "what those images show.]")
+        bare = messages(question, prompt, f"[The paper's text is not supplied for this read. Only the attached images of "
+                                          f"PDF page{'s' if len(pages) > 1 else ''} {listed} are supplied: report only "
+                                          "what those images show.]")
         ran += figure_read(folder, key, question, subject, bare, pages, settings["model"], settings["effort"],
                            image_only=True)
     elif pages:
@@ -876,7 +947,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             full_prompt = prompts[holding[0]]
         ran += figure_read(folder, key, question, subject, full_prompt, pages, settings["model"],
                            settings["effort"])
-    return {"key": key, "id": folder.name, "ran": ran, **status(folder), "depth": depth_of(folder),
+    return {"key": key, "id": folder.name, **({"trial": trial} if trial else {}), "ran": ran,
+            **status(folder), "depth": depth_of(folder),
             **summary(read_json(folder / "result.json"))}
 
 
@@ -891,28 +963,50 @@ def siblings_of(key: str, ident: dict) -> list[tuple[str, Path, dict]]:
     return sorted(out, key=lambda row: (row[0], row[1].name))
 
 
-def text_reads(folder: Path, key: str, question: dict, subject: dict, context: list[str], prompts: list[str],
+def text_reads(folder: Path, key: str, question: dict, subject: dict, context: list[str], prompts: list[tuple[str, str]],
                reads: int, model: str, effort: str, cut: list[dict] | None = None) -> int:
     """Make the reads an extraction still lacks, combine them, write result.json.
 
-    `prompts` is one prompt for a paper that fits one read, or one for each
-    part of a longer paper. A read of a paper in parts is one call a part
+    `prompts` is one (system text, user message) pair (messages()) for a
+    paper that fits one read, or one for each part of a longer paper. A read of a paper in parts is one call a part
     (runs/N.partP.json, kept so an interrupted read is finished without
     repeating its parts); its answers are joined into runs/N.json, which the
     rest of the code treats as any other read."""
     runs = folder / "runs"
     runs.mkdir(exist_ok=True)
     calls = [0]
+    # Reads of one request send the same prompt. Started together, each pays
+    # to write the paper into the prompt cache and none reads it; so the
+    # first read missing leads, and the others start each part only once the
+    # leader's response to that part has begun (reader.read's on_start), when
+    # they read the cache instead.
+    leader: list[int] = []
+    begun = {at: threading.Event() for at in range(1, len(prompts) + 1)}
 
     def one(number: int) -> None:
+        leads = bool(leader) and number == leader[0]
+        try:
+            one_read(number, leads)
+        finally:
+            if leads:                        # the others never wait on a leader that has stopped
+                for event in begun.values():
+                    event.set()
+
+    def one_read(number: int, leads: bool) -> None:
         records = []
-        for at, prompt in enumerate(prompts, 1):
+        for at, (system, prompt) in enumerate(prompts, 1):
             piece = runs / f"{number}.part{at}.json"
             if len(prompts) > 1 and piece.is_file():
+                if leads:
+                    begun[at].set()
                 records.append(read_json(piece))
                 continue
+            if leader and not leads:
+                begun[at].wait(FOLLOW_WAIT)
             try:
-                record = reader.read(question["system"], prompt, question["schema"], model=model, effort=effort)
+                record = reader.read(system, prompt, question["schema"], model=model, effort=effort,
+                                     on_start=begun[at].set if leads else None)
+                record["paper_in"] = paper_in(question)
             except reader.ReadFailed as failure:
                 store(runs / f"{number}.failed.json", {"error": str(failure), "part": at if len(prompts) > 1 else None,
                                                        **failure.record})
@@ -937,8 +1031,14 @@ def text_reads(folder: Path, key: str, question: dict, subject: dict, context: l
     wanted = max(1, min(reads, MAX_READS))
     missing = [n for n in range(1, wanted + 1) if n not in answers()]
     if missing:
+        leader.append(missing[0])
+        # submit, not map: map cancels the reads not yet started when an
+        # earlier one fails, and a failed leader must not take the others with it
         with ThreadPoolExecutor(max_workers=len(missing)) as pool:
-            list(pool.map(one, missing))
+            futures = [pool.submit(one, number) for number in missing]
+        leader.clear()
+        for future in futures:
+            future.result()
     got = answers()
     overlap = shared(question, got) if len(got) > 1 else None
     if overlap is not None and overlap < SHARED_READS and len(got) < MAX_READS:
@@ -958,7 +1058,8 @@ def text_reads(folder: Path, key: str, question: dict, subject: dict, context: l
             "subject": subject["slug"], "context": bool(context), "created": now(),
             "depth": depth_of(folder), "status": "current", "reason": None, "date": None,
             "reads": [{"read": n, "model": r.get("model"), "seconds": r.get("seconds"),
-                       "statements": sum(len(got[n].get(name) or []) for name in quote_lists(question))}
+                       "statements": sum(len(got[n].get(name) or []) for name in quote_lists(question)),
+                       "tokens": read_tokens(runs, n, r)}
                       for n, r in records.items()],
             "shared_by_first_two_reads": None if overlap is None else round(overlap, 3),
             "figure_reads": [], **combined}
@@ -975,6 +1076,16 @@ def text_reads(folder: Path, key: str, question: dict, subject: dict, context: l
         store(folder / "result.json", result)
         write_index(key)
     return ran
+
+
+def read_tokens(runs: Path, number: int, record: dict) -> dict:
+    """A read's tokens: input, cache_write, cache_read, output (a read in
+    parts adds up its parts' calls, stored as runs/N.partP.json)."""
+    usages = [record["usage"]] if record.get("usage") else \
+        [read_json(p).get("usage") or {} for p in sorted(runs.glob(f"{number}.part*.json"))]
+    fields = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
+              "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
+    return {name: sum((u or {}).get(field) or 0 for u in usages) for name, field in fields.items()}
 
 
 def quote_lists(question: dict) -> list[str]:
@@ -996,7 +1107,7 @@ def pages_only(key: str, pages: list[int]) -> list[quotes.Part]:
     return out
 
 
-def figure_read(folder: Path, key: str, question: dict, subject: dict, full_prompt: str, pages: list[int],
+def figure_read(folder: Path, key: str, question: dict, subject: dict, full_prompt: tuple[str, str], pages: list[int],
                 model: str, effort: str, image_only: bool = False) -> int:
     """One read with page images attached; its from-image statements are
     added to the extraction's result. Returns the reads made (0 when these
@@ -1025,12 +1136,14 @@ def figure_read(folder: Path, key: str, question: dict, subject: dict, full_prom
     if not (home / "runs" / "1.json").is_file():
         store(home / "request.json", {
             "pages": pages, "created": now(), "settings": {"model": model, "effort": effort},
-            **({"image_only": True, "prompt": full_prompt} if image_only else {}),
+            **({"image_only": True, "prompt": full_prompt[1]} if image_only else {}),
+            **({"image_only_system": full_prompt[0]} if image_only and paper_in(question) == "system" else {}),
             "page_images": [{"page": page, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
                             for page, path in images]})
         try:
-            record = reader.read(question["system"], full_prompt, question["schema"], images=images,
+            record = reader.read(full_prompt[0], full_prompt[1], question["schema"], images=images,
                                  model=model, effort=effort)
+            record["paper_in"] = paper_in(question)
         except reader.ReadFailed as failure:
             store(home / "runs" / "1.failed.json", {"error": str(failure), **failure.record})
             raise
@@ -1095,6 +1208,12 @@ def summary(result: dict) -> dict:
             "from_image": len(rows) - len(text),
             "struck": sum(s["status"] == "struck" for s in rows),
             "reads": len(result.get("reads", [])),
+            # Did the reads share the prompt cache? cache_read well under
+            # cache_write on a paper read twice means they did not.
+            "cache_write": sum((r.get("tokens") or {}).get("cache_write", 0) for r in result.get("reads", [])),
+            "cache_read": sum((r.get("tokens") or {}).get("cache_read", 0) for r in result.get("reads", [])),
+            "input": sum((r.get("tokens") or {}).get("input", 0) for r in result.get("reads", [])),
+            "output": sum((r.get("tokens") or {}).get("output", 0) for r in result.get("reads", [])),
             "figure_reads": [row["pages"] for row in result.get("figure_reads", [])],
             "image_only_reads": [{"pages": row["pages"], "statements": len(row["statements"])}
                                  for row in result.get("image_only_reads", [])],
@@ -1133,7 +1252,8 @@ def recheck(folder: Path) -> dict:
         raise Problem(f"{folder.name}: the paper's text has changed since this read; its quotes cannot be rechecked against it")
     parts = quotes.paper_parts(key)
     references = book_references(key, {"prompt": request.get("prompt") or "",
-                                       "prompt_template": request.get("prompt_template") or ""})
+                                       "prompt_template": request.get("prompt_template") or "",
+                                       "system": (request.get("question") or {}).get("system") or ""})
     entry_parts = parts + [quotes.Part(BOOK_REFERENCES, folder, text=references["text"])] if references else parts
     entry_fields = {field for _, _, field in work_paths(question, "reference_fields")}
     changed = []
@@ -1165,10 +1285,10 @@ def recheck(folder: Path) -> dict:
 
 # ---------------------------------------------------------------- reading back and marking
 
-def folder_of(key: str, extraction_id: str) -> Path:
-    folder = DIR / key / extraction_id
+def folder_of(key: str, extraction_id: str, trial: str | None = None) -> Path:
+    folder = (DIR / key / TRIALS / trial if trial else DIR / key) / extraction_id
     if not (folder / "request.json").is_file():
-        raise Problem(f"{key}: no extraction {extraction_id}")
+        raise Problem(f"{key}: no {'run ' + extraction_id + ' in trial ' + trial if trial else 'extraction ' + extraction_id}")
     return folder
 
 
@@ -1182,7 +1302,8 @@ def describe(folder: Path, *, known: dict | None = None, subject: dict | None = 
     with locked():
         record_status(folder, state)
     ident = request["identity"]
-    out = {"key": ident["key"], "id": folder.name, **state, "depth": depth_of(folder),
+    out = {"key": ident["key"], "id": folder.name, **({"trial": request["trial"]} if request.get("trial") else {}),
+           **state, "depth": depth_of(folder),
            "question": {"name": ident["question"], "version": ident["version"]}, "subject": ident["subject"],
            "context": request.get("context") or [], "created": request.get("created")}
     if state["status"] in ("current", "stale", "superseded"):
@@ -1213,8 +1334,8 @@ def describe(folder: Path, *, known: dict | None = None, subject: dict | None = 
     return out
 
 
-def evict(key: str, extraction_id: str, reason: str) -> dict:
-    folder = folder_of(key, extraction_id)
+def evict(key: str, extraction_id: str, reason: str, trial: str | None = None) -> dict:
+    folder = folder_of(key, extraction_id, trial)
     with locked():
         mark = {"reason": reason, "date": date.today().isoformat()}
         store(folder / "evicted.json", mark)
@@ -1223,7 +1344,7 @@ def evict(key: str, extraction_id: str, reason: str) -> dict:
             result.update({"status": "evicted", **mark})
             store(folder / "result.json", result)
         write_index(key)
-    return {"key": key, "id": extraction_id, "status": "evicted", **mark}
+    return {"key": key, "id": extraction_id, **({"trial": trial} if trial else {}), "status": "evicted", **mark}
 
 
 def strike(key: str, extraction_id: str, number: int, reason: str) -> dict:
@@ -1250,20 +1371,45 @@ def strike(key: str, extraction_id: str, number: int, reason: str) -> dict:
             "quote": statement["quote"]}
 
 
+def _all_folders(key: str) -> list[Path]:
+    """A paper's extraction folders, its trials' included."""
+    trials = DIR / key / TRIALS
+    return extraction_folders(key) + [f for t in (sorted(trials.iterdir()) if trials.is_dir() else [])
+                                      for f in extraction_folders_in(t)]
+
+
 def rename(old: str, new: str) -> bool:
-    """Move a paper's extractions to a new citation key (a bib rename).
+    """Move a paper's extractions to a new citation key (a bib rename, or a
+    duplicate key retired in favour of the one the bib uses).
 
     The markdown must already be under the new key. The stored keys and file
     paths are rewritten; the hashes are of the text, which a rename does not
-    change, so the extractions stay current."""
+    change, so the extractions stay current. When the new key already has
+    extractions, each folder is moved in beside them, and nothing moves if
+    any folder name is taken there."""
     source, target = DIR / old, DIR / new
     if not source.is_dir():
         return False
-    if target.exists():
-        raise Problem(f"extractions/{new} already exists")
     with locked():
-        source.rename(target)
-        for folder in extraction_folders(new):
+        if not target.exists():
+            source.rename(target)
+            moved = _all_folders(new)
+        else:
+            moves = [(f, target / f.relative_to(source)) for f in _all_folders(old)]
+            taken = [str(d.relative_to(DIR)) for _, d in moves if d.exists()]
+            if taken:
+                raise Problem(f"already under {new}: {', '.join(taken)}")
+            for folder, destination in moves:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                folder.rename(destination)
+            (source / "index.md").unlink(missing_ok=True)
+            for leftover in sorted((p for p in source.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+                if not any(leftover.iterdir()):
+                    leftover.rmdir()
+            if not any(source.iterdir()):
+                source.rmdir()
+            moved = [d for _, d in moves]
+        for folder in moved:
             request = read_json(folder / "request.json")
             request["identity"]["key"] = new
             for recorded in request["files"]:

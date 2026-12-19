@@ -210,3 +210,37 @@ def test_symbols_name_a_glyph_from_the_subset_on_its_own_page(monkeypatch):
             return {"blocks": [{"lines": [{"spans": [span]}]}]}
     names = [o["name"] for o in tool.occurrences(Doc(), "x.pdf")]
     assert names == ["C14", "C6", None]   # page 3 has both subsets: left unnamed
+
+
+class _DashDoc:
+    """A one-page stand-in for corpus.pdf.text's document: each span is
+    (font, text), one line per span list."""
+    def __init__(self, lines):
+        self.lines = lines
+
+    def __len__(self):
+        return 1
+
+    def page_fonts(self, pno):
+        return sorted({font for line in self.lines for font, _ in line})
+
+    def rawdict(self, pno):
+        return {"blocks": [{"lines": [{"spans": [{"font": font, "chars": [{"c": c} for c in text]}
+                                                 for font, text in line]} for line in self.lines]}]}
+
+
+def test_a_dash_the_font_sets_as_its_own_word_is_restored_once_per_occurrence():
+    from corpus.repair import dash
+    body, d = "Times", dash.DASH_FONT
+    line = [(body, "The Mtuka Member is likely Aptian "), (d, "e"), (body, " Cenomanian given its normal polarity")]
+    twice = [(body, "between the Galula Formation "), (d, "e"), (body, " Nsungwe Formation contact")]
+    doc = _DashDoc([line, twice, twice])
+    md = ("The Mtuka Member is likely Aptian e Cenomanian given its normal polarity.\n\n"
+          "between the Galula Formation e Nsungwe Formation contact\n\n"
+          "and between the Galula Formation e Nsungwe Formation contact\n\n"
+          "a sample e of something else\n")
+    new, res = dash.repair(doc, md, "x2018a", quiet=True)
+    assert "Aptian – Cenomanian" in new
+    assert new.count("Galula Formation – Nsungwe") == 2          # as often as the PDF has it
+    assert "sample e of" in new                                   # an "e" the dash font did not draw is left
+    assert res["applied"] == 3

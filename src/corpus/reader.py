@@ -19,7 +19,9 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -57,9 +59,15 @@ def child_environment() -> dict[str, str]:
             and name not in ("CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT")}
 
 
-def command(system: str, schema: dict, *, model: str, effort: str, images: bool) -> list[str]:
+def command(system_file: Path, schema: dict, *, model: str, effort: str, images: bool) -> list[str]:
+    """The claude command. The system text is read from `system_file`: a
+    question that puts the paper in its system text makes it longer than the
+    operating system allows a command's arguments (1 MB on macOS, arguments
+    and environment together; jones2026b failed with "Argument list too
+    long"). The CLI caches it exactly as it caches the same text given as an
+    argument (checked: a call from the file read the other's cache entry)."""
     args = ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-            "--setting-sources", "", "--system-prompt", system, "--model", model, "--effort", effort,
+            "--setting-sources", "", "--system-prompt-file", str(system_file), "--model", model, "--effort", effort,
             "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(schema)]
     if images:
         args += ["--input-format", "stream-json"]
@@ -80,18 +88,32 @@ def message_with_images(prompt: str, images: list[tuple[int, Path]]) -> str:
 
 
 def read(system: str, prompt: str, schema: dict, *, images: list[tuple[int, Path]] | None = None,
-         model: str = MODEL, effort: str = EFFORT, timeout: int = TIMEOUT) -> dict:
+         model: str = MODEL, effort: str = EFFORT, timeout: int = TIMEOUT,
+         on_start: Callable[[], None] | None = None) -> dict:
+    """One call. `on_start`, if given, is called when the model's response
+    begins (the API's message_start): from then the prompt is in the cache,
+    and a second call with the same prompt reads it instead of writing it
+    again. It is called again when the call ends, however it ends, so nothing
+    waits on it for ever: it must be safe to call twice (Event.set)."""
     started = datetime.now(timezone.utc)
     clock = time.time()
+    handle, name = tempfile.mkstemp(prefix="corpus-system-", suffix=".txt")   # readable by this user only
+    system_file = Path(name)
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(system)
+    args = command(system_file, schema, model=model, effort=effort, images=bool(images))
+    if on_start:
+        args.append("--include-partial-messages")
     try:
-        process = subprocess.run(
-            command(system, schema, model=model, effort=effort, images=bool(images)),
-            input=message_with_images(prompt, images) if images else prompt,
-            capture_output=True, text=True, cwd=empty_folder(), env=child_environment(), timeout=timeout)
+        process = run(args, message_with_images(prompt, images) if images else prompt, timeout, on_start)
     except subprocess.TimeoutExpired:
         raise ReadFailed(f"no answer after {timeout} s") from None
     except FileNotFoundError:
         raise ReadFailed("the `claude` command is not on PATH") from None
+    finally:
+        system_file.unlink(missing_ok=True)
+        if on_start:
+            on_start()
     record = parse(process.stdout)
     record.update({"started": started.isoformat(timespec="seconds"),
                    "seconds": round(time.time() - clock, 1),
@@ -104,6 +126,52 @@ def read(system: str, prompt: str, schema: dict, *, images: list[tuple[int, Path
         kind = UsageLimit if record.get("usage_limited") else ReadFailed
         raise kind(problem, record)
     return record
+
+
+def run(args: list[str], stdin: str, timeout: int,
+        on_start: Callable[[], None] | None) -> subprocess.CompletedProcess:
+    """subprocess.run(args, input=stdin, timeout=timeout), reading the output
+    as it comes so that `on_start` can be called at the response's first
+    stream event (message_start)."""
+    if not on_start:
+        return subprocess.run(args, input=stdin, capture_output=True, text=True, cwd=empty_folder(),
+                              env=child_environment(), timeout=timeout)
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, cwd=empty_folder(), env=child_environment()) as process:
+        def feed() -> None:
+            try:
+                process.stdin.write(stdin)
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+        errors: list[str] = []
+        threads = [threading.Thread(target=feed, daemon=True),
+                   threading.Thread(target=lambda: errors.append(process.stderr.read()), daemon=True)]
+        for thread in threads:
+            thread.start()
+        expired = threading.Event()
+        timer = threading.Timer(timeout, lambda: (expired.set(), process.kill()))
+        timer.start()
+        lines, told = [], False
+        try:
+            for line in process.stdout:
+                lines.append(line)
+                if not told and '"message_start"' in line:
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("type") == "stream_event" and (event.get("event") or {}).get("type") == "message_start":
+                        on_start()
+                        told = True
+            process.wait()
+        finally:
+            timer.cancel()
+        for thread in threads:
+            thread.join(timeout=5)
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(args, timeout)
+        return subprocess.CompletedProcess(args, process.returncode, "".join(lines), "".join(errors))
 
 
 def parse(stdout: str) -> dict:

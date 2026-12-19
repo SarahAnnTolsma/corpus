@@ -2,6 +2,7 @@
 and the stored extractions. No test makes a model call: reader.read is
 replaced by a function that returns a prepared answer."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,87 @@ def test_fold_ignores_markup_accents_case_hyphens_and_spacing():
     p = part("<!-- page 1 -->\n\n| the *Cañadón* <sup>1</sup>Asfalto For- mation is “Toarcian–Aalenian” |\n")
     assert quotes.check([p], 'The Canadon 1Asfalto Formation is "Toarcian-Aalenian"')["found"]
     assert not quotes.check([p], "The Canadon Asfalto Formation is Bajocian")["found"]
+
+
+def test_fold_spells_out_letters_without_a_decomposition_but_the_stored_hash_does_not():
+    p = part("<!-- page 2 -->\n\nthe vertebræ from Ŕıo Negro, Łódź\n")
+    assert quotes.check([p], "the vertebrae from Rio Negro, Lodz")["found"]
+    # Extractions store folded_hash: it must not change for a paper that prints an æ.
+    assert quotes.folded_hash("vertebræ") != quotes.folded_hash("vertebrae")
+    assert quotes.folded_hash("vertebræ") == quotes.folded_hash("Vertebræ")
+
+
+def test_a_quote_that_leaves_out_a_citation_is_found_with_gaps_and_says_what_it_left_out():
+    p = part("<!-- page 4 -->\n\nThe beds (late Albian–early Cenomanian; Gray et al. 2002) yield the "
+             "holotype (Fig. 1).\n\nThe beds are not Cenomanian.\n")
+    exact = quotes.check([p], "The beds (late Albian-early Cenomanian) yield the holotype")
+    assert not exact["found"]
+    gaps = quotes.find_with_gaps([p], "The beds (late Albian-early Cenomanian) yield the holotype")
+    assert gaps["found_with_gaps"] and not gaps["found"] and gaps["page"] == 4
+    assert gaps["skipped"] == [{"after": "Cenomanian", "words": "; Gray et al. 2002)"}]
+    # Only punctuation differs: found, nothing skipped.
+    assert quotes.find_with_gaps([p], "the holotype, Fig 1")["skipped"] == []
+    # A word the paper does not have, or one across a paragraph break, is not found.
+    assert quotes.find_with_gaps([p], "The beds (late Albian) yield no holotype") is None
+    assert quotes.find_with_gaps([p], "the holotype The beds are not") is None
+
+
+def test_a_gapped_quote_may_go_on_over_one_page_break_or_figure_but_not_over_prose():
+    p = part("<!-- page 1 -->\n\nThe skeleton was described by Lucas as *Stegosaurus*\n\n"
+             "<sup>1</sup> A footnote at the foot of the page.\n\n---\n\n<!-- page 2 -->\n\n"
+             "JOURNAL OF SOMETHING 293\n\n*marshii*<sup>a</sup> and later referred to *Hoplitosaurus*."
+             "<sup>b</sup> Most elements were inclosed in rock. The\n\n[FIGURE: A bone.]\n\n"
+             "Fig. 2. A long caption that runs on for many words about the bone and where it was found "
+             "and what it shows.\n\nilium is narrow.\n\nA new paragraph of prose that has nothing to do "
+             "with any of the sentences above it at all.\n")
+    q = "described by Lucas as Stegosaurus marshii and later referred to Hoplitosaurus. Most elements"
+    gaps = quotes.find_with_gaps([p], q)
+    assert gaps["page"] == 1 and gaps["to_page"] == 2
+    assert gaps["across"] == {"after": "Stegosaurus", "page_break": True,
+                              "passed_over": ["<sup>1</sup> A footnote at the foot of the page.",
+                                              "JOURNAL OF SOMETHING 293"]}
+    assert [s["after"] for s in gaps["skipped"]] == ["marshii", "Hoplitosaurus"]
+    # A figure set in the middle of a sentence on the same page.
+    fig = quotes.find_with_gaps([p], "inclosed in rock. The ilium is narrow")
+    assert fig["across"]["page_break"] is False and len(fig["across"]["passed_over"]) == 2
+    # Not over a paragraph of prose, nor into the middle of a paragraph after the break.
+    assert quotes.find_with_gaps([p], "The ilium is narrow. A new paragraph of prose") is None
+    assert quotes.find_with_gaps([p], "described by Lucas as Stegosaurus later referred to Hoplitosaurus") is not None
+    # Footnotes set under the broken sentence, marked * and †.
+    owen = part("<!-- page 8 -->\n\nI have described this form of tooth†, therefore, as indicative\n\n"
+                "* Wonders of Geology, 1839, vol. i. p. 386.\n† Odontography, pl. lxii. A, figs. 9 and 10.\n\n"
+                "F 2\n\n---\n\n<!-- page 9 -->\n\n68 REPORT—1841.\n\nof a distinct species, under the name.\n")
+    across = quotes.find_with_gaps([owen], "this form of tooth, therefore, as indicative of a distinct species")
+    assert across["to_page"] == 9 and across["across"]["page_break"]
+    # Words left out at the start of the paragraph after the break are reported.
+    late = quotes.find_with_gaps([p], "described by Lucas as Stegosaurus most elements were inclosed")
+    assert late["skipped"] == [{"after": "Stegosaurus",
+                                "words": "*marshii*<sup>a</sup> and later referred to *Hoplitosaurus*.<sup>b</sup>"}]
+
+
+def test_a_page_split_quote_is_verbatim_only_if_its_pieces_meet_the_break():
+    p = part("<!-- page 1 -->\n\nThis specimen was associated with the fragmentary skeleton, No. 4752, "
+             "described by Dr. Lucas as *Stegosaurus*\n\n---\n\n<!-- page 2 -->\n\n"
+             "*marshii* and later referred by him to the new genus.\n")
+    assert quotes.check([p], "described by Dr. Lucas as Stegosaurus marshii and later referred")["found"]
+    # The first piece stops short of the page's end: words left out, not verbatim.
+    assert not quotes.check([p], "associated with the fragmentary skeleton and later referred by him")["found"]
+    # Whole lines between the pieces are passed: marker lists reference entries
+    # without blank lines, and a two-column page puts the other column's
+    # entries between an entry and its end on the next page.
+    refs = part("<!-- page 11 -->\n\n- McDonald, A.T., 2010. New basal iguanodonts. PLoS ONE\n"
+                "- Norman, D.B., 1986. On the anatomy of Iguanodon.\n\n<!-- page 12 -->\n\n5, e14075, doi:10.1371/journal.pone.0014075.\n")
+    assert quotes.check([refs], "McDonald, A.T., 2010. New basal iguanodonts. PLoS ONE 5, e14075, doi:10.1371/journal.pone.0014075.")["found"]
+
+
+def test_pandoc_superscripts_fold_like_sup_and_chinese_gaps_count_characters():
+    text = "<!-- page 5 -->\n\n化石是馆头组中常见的分子^[18]^,火山岩同位素年龄为(109.2±1.9)Ma。\n"
+    p = part(text)
+    assert quotes.check([p], "常见的分子[18]，火山岩同位素年龄为(109.2±1.9)Ma")["found"]
+    gaps = quotes.find_with_gaps([p], "馆头组中常见的分子，火山岩同位素年龄为(109.2±1.9)Ma")
+    assert gaps["skipped"] == [{"after": "子", "words": "^[18]^,"}]
+    # The hash stored extractions compare keeps the "^".
+    assert quotes.folded_hash(text) != quotes.folded_hash(text.replace("^", ""))
 
 
 def test_fold_removes_only_real_tags():
@@ -264,16 +346,14 @@ class SerialPool:
     def __exit__(self, *exc):
         return False
 
-    def map(self, function, items):
-        results, error = [], None
-        for item in items:
-            try:
-                results.append(function(item))
-            except Exception as caught:      # every read is attempted, as in a real pool
-                error = error or caught
-        if error:
-            raise error
-        return results
+    def submit(self, function, *args):
+        from concurrent.futures import Future
+        future = Future()
+        try:
+            future.set_result(function(*args))
+        except Exception as caught:          # every read is attempted, as in a real pool
+            future.set_exception(caught)
+        return future
 
 
 def test_reader_refuses_an_api_key_other_tools_and_hook_output():
@@ -296,8 +376,28 @@ def test_reader_environment_drops_every_key_and_provider_variable(monkeypatch):
     env = reader.child_environment()
     assert not [name for name in env if name.startswith("ANTHROPIC_") or name.startswith("CLAUDE_CODE_USE_")]
     assert "PATH" in env
-    args = reader.command("s", {}, model="sonnet", effort="high", images=False)
+    args = reader.command(Path("/tmp/s.txt"), {}, model="sonnet", effort="high", images=False)
     assert "--bare" not in args and args[args.index("--tools") + 1] == ""
+    assert args[args.index("--system-prompt-file") + 1] == "/tmp/s.txt" and "--system-prompt" not in args
+
+
+def test_a_system_text_too_long_for_a_command_line_goes_in_a_file_that_is_removed(monkeypatch):
+    """A paper in the system text can exceed the 1 MB a command's arguments
+    may take (jones2026b): the text goes in a file, removed after the call."""
+    import subprocess
+    from corpus import reader
+    seen = {}
+
+    def fake_run(args, stdin, timeout, on_start):
+        path = Path(args[args.index("--system-prompt-file") + 1])
+        seen.update(path=path, text=path.read_text(encoding="utf-8"), longest=max(map(len, args)))
+        return subprocess.CompletedProcess(args, 1, "", "failed")
+
+    monkeypatch.setattr(reader, "run", fake_run)
+    system = "Report what is printed.\n<paper>\n" + "Kirtland Formation. " * 100_000 + "\n</paper>"
+    with pytest.raises(reader.ReadFailed):
+        reader.read(system, "the question", {})
+    assert seen["text"] == system and seen["longest"] < 10_000 and not seen["path"].exists()
 
 
 def test_rename_moves_extractions_with_the_key_and_keeps_them_current(root, reads):
@@ -952,3 +1052,291 @@ def test_the_printed_page_is_read_from_page_edges_and_counted_across_a_page_that
     assert printed.printed_page("k", 6)["printed"] == "376"          # "04" is a misread, not page 4
     assert printed.printed_page("k", 1)["printed"] == "371" and "after it only" in printed.printed_page("k", 1)["how"]
     printed.offsets.cache_clear()
+
+
+def test_an_excerpt_of_two_page_runs_gives_each_run_its_own_numbers_and_counts_nothing_across_the_break(monkeypatch):
+    from corpus import printed
+    pages = {1: ["268 GEOLOGY", "t"], 2: ["A CHAPTER 269", "t"], 3: ["270 GEOLOGY", "t"], 4: ["A CHAPTER 271", "t"],
+             5: ["PLATE"], 6: ["A CHAPTER 275", "t"],
+             7: ["LATER SEDIMENTS 353", "t"], 8: ["354 GEOLOGY", "t"], 9: ["LATER SEDIMENTS 355", "t"],
+             10: ["356 GEOLOGY", "t"], 11: ["LATER SEDIMENTS 357", "t"]}
+    monkeypatch.setattr(printed, "edge_lines", lambda key: pages)
+    printed.offsets.cache_clear()
+    assert [printed.printed_page("k", n)["printed"] for n in (1, 4, 7, 11)] == ["268", "271", "353", "357"]
+    assert printed.printed_page("k", 5)["printed"] is None              # a plate between a run and a lone page
+    six = printed.printed_page("k", 6)
+    assert six["printed"] is None and six["candidates"] == ["275"]
+    printed.offsets.cache_clear()
+
+
+def test_a_page_number_inside_a_running_head_beats_citation_years(monkeypatch):
+    from corpus import printed
+    # olshevsky1991a: the page number sits between the two halves of the
+    # footer; the list's lines end in author years, and three of those had
+    # fitted one run (PDF 129 read as "1970"). printed = PDF - 5.
+    pages = {}
+    for n in range(120, 140):
+        year = f"Colbert & D. A. Russell, {1841 + n}"            # 1969 on PDF 128, 1971 on PDF 130 ...
+        foot = (f"Parainfraclass Archosauria Cope, 1869 {n - 5} Theropodomorpha nov." if n % 2 == 0
+                else f"Theropodomorpha nov. {n - 5} Mesozoic Meanderings #2")
+        pages[n] = [year, "text", foot] if n != 129 else [year, "text", "Mesozoic Meanderings #2"]
+    monkeypatch.setattr(printed, "edge_lines", lambda key: pages)
+    printed.offsets.cache_clear()
+    assert [printed.printed_page("k", n)["printed"] for n in (128, 129, 130, 131)] == ["123", "124", "125", "126"]
+    printed.offsets.cache_clear()
+
+
+@pytest.mark.parametrize("line, numbers", [
+    ("Page 15 of 54 O. W. M. Rauhut et al.", ["15"]),                      # the page count is not a page
+    ("Copyright # 2006 John Wiley & Sons, Ltd.", []),                      # Wiley's layer writes © as #
+    ("© 2004 NRC Canada", []),
+    ("3 0 LOWER CRETACEOUS STRATIGRAPHY, SOUTHEASTERN ARIZONA", ["3"]),    # OCR split "30": not the 0
+    ("Table 3 Continued.", []),
+    ("This file was generated 28 January 2025 at 00:46 UTC", []),
+    ("PLoS ONE | www.plosone.org 5 July 2009 | Volume 4 | Issue 7 | e6190", ["5"]),
+    (":PROF. SEELEY ON THE MAXILLARY BONE OF A NEW DINOSAUR, 439", ["439"]),  # a page after a comma
+    ("Suborder: Deinonychosauria Colbert & D. A. Russell, 1969", []),      # a year after a comma
+    ("0 S E S", []),                                                       # no page is numbered 0
+])
+def test_numbers_on_a_page_edge(line, numbers):
+    from corpus import printed
+    assert printed.numbers_on([line]) == numbers
+
+
+def test_footnote_markers_on_an_unnumbered_first_page_are_not_its_page_number(monkeypatch):
+    from corpus import printed
+    # sprinkel1999z: front matter that happens to end lines in 0 and 1, then
+    # the article's first page (PDF 6) with affiliation footnotes "3 ..." and
+    # "4 ...", then pages printing 2, 3, 4 ... (printed = PDF - 5).
+    pages = {3: ["STATE OF UTAH", "Edition 0"], 4: ["multiply by 1"],
+             6: ["REDEFINING THE LOWER CRETACEOUS", "3 U.S. Geological Survey, Denver", "4 1611-C Rancho Santa Fe Road"],
+             **{n: [f"{n - 5} Utah Geological Survey" if n % 2 else f"Redefining the Lower Cretaceous {n - 5}", "t"]
+                for n in range(7, 15)}}
+    monkeypatch.setattr(printed, "edge_lines", lambda key: pages)
+    printed.offsets.cache_clear()
+    assert printed.printed_page("k", 6)["printed"] != "3"
+    assert [printed.printed_page("k", n)["printed"] for n in (7, 8, 14)] == ["2", "3", "9"]
+    printed.offsets.cache_clear()
+
+
+def test_second_read_starts_once_the_first_reads_response_has_begun(root, monkeypatch):
+    """Reads of one request share their prompt: started together, each writes
+    the paper into the prompt cache. The others wait for the first's response
+    to begin (when the cache can be read), and still run beside it."""
+    import threading
+    import time
+    from corpus import extract, reader
+    events, lock = [], threading.Lock()
+
+    def note(what):
+        with lock:
+            events.append((what, time.monotonic()))
+
+    def fake(system, prompt, schema, on_start=None, **options):
+        n = "lead" if on_start else "follow"
+        note(n + " called")
+        if on_start:
+            time.sleep(0.05)
+            note("lead response began")
+            on_start()
+        time.sleep(0.3)
+        note(n + " done")
+        return {"answer": ANSWERS[0], "model": "test-model", "seconds": 1,
+                "usage": {"input_tokens": 2, "cache_creation_input_tokens": 0 if not on_start else 900,
+                          "cache_read_input_tokens": 900 if not on_start else 0, "output_tokens": 50}}
+
+    monkeypatch.setattr(reader, "read", fake)
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=2)
+    at = dict(events)
+    assert at["follow called"] >= at["lead response began"]      # waited for the response to begin
+    assert at["follow called"] < at["lead done"]                  # but did not wait for the read to end
+    assert out["cache_write"] == 900 and out["cache_read"] == 900 and out["output"] == 100 and out["input"] == 4
+    result = json.loads((extract.DIR / "smith2001a" / out["id"] / "result.json").read_text())
+    assert [r["tokens"]["cache_read"] for r in result["reads"]] == [0, 900]
+
+
+def test_a_first_read_that_fails_does_not_hold_up_the_others(root, monkeypatch):
+    import time
+    from corpus import extract, reader
+    monkeypatch.setattr(extract, "FOLLOW_WAIT", 60)
+    started = time.monotonic()
+
+    def fake(system, prompt, schema, on_start=None, **options):
+        if on_start:                     # fails before its response begins and never signals
+            raise reader.ReadFailed("the call failed: test", {"tools": ["StructuredOutput"]})
+        return {"answer": ANSWERS[0], "model": "test-model", "seconds": 1}
+
+    monkeypatch.setattr(reader, "read", fake)
+    with pytest.raises(reader.ReadFailed):
+        extract.run("smith2001a", QUESTION, SUBJECT, [], reads=2)
+    assert time.monotonic() - started < 10
+    folder = extract.extraction_folders("smith2001a")[0]
+    assert (folder / "runs" / "2.json").exists() and (folder / "runs" / "1.failed.json").exists()
+
+
+def test_reader_signals_when_the_response_begins_and_again_at_the_end(monkeypatch, tmp_path):
+    import sys
+    import time
+    from corpus import reader
+    monkeypatch.setattr(reader, "empty_folder", lambda: tmp_path)
+    script = ("import json,sys,time; sys.stdin.read();"
+              "print(json.dumps({'type':'system','subtype':'init'}),flush=True);"
+              "print(json.dumps({'type':'stream_event','event':{'type':'message_start'}}),flush=True);"
+              "time.sleep(0.5); print(json.dumps({'type':'result'}),flush=True)")
+    calls = []
+    out = reader.run([sys.executable, "-c", script], "the paper", 30, lambda: calls.append(time.monotonic()))
+    ended = time.monotonic()
+    assert out.returncode == 0 and out.stdout.count("\n") == 3
+    assert len(calls) == 1 and ended - calls[0] >= 0.4            # signalled at message_start, not at the end
+
+
+SYSTEM_LAYOUT = {**QUESTION, "system": "Report what is printed.\n\n<paper>\n{{paper}}\n</paper>",
+                 "prompt": "The paper is in the system prompt.\nUnit: {{subject.name}} ({{subject.variants}})\n"
+                           "{{context}}Marker {{page_marker}}"}
+
+
+def test_the_paper_may_stand_in_the_system_text_ahead_of_the_question(root, monkeypatch, tmp_path):
+    from corpus import extract, reader
+    calls = []
+
+    def fake(system, prompt, schema, **options):
+        calls.append((system, prompt))
+        return {"answer": ANSWERS[0], "model": "test-model", "seconds": 1}
+
+    monkeypatch.setattr(reader, "read", fake)
+    out = extract.run("smith2001a", SYSTEM_LAYOUT, SUBJECT, [], reads=1)
+    system, prompt = calls[0]
+    assert system.startswith("Report what is printed.\n\n<paper>\n") and "late Campanian" in system
+    assert system.endswith("\n</paper>") and "{{paper}}" not in system
+    assert prompt.startswith("The paper is in the system prompt.\nUnit: Kirtland") and "late Campanian" not in prompt
+    folder = extract.DIR / "smith2001a" / out["id"]
+    assert json.loads((folder / "runs" / "1.json").read_text())["paper_in"] == "system"
+
+    for system_text, prompt_text in (("{{paper}}", "{{paper}}"), ("Report.", "Unit"), ("{{subject.name}} {{paper}}", "Unit")):
+        bad = tmp_path / "q.json"
+        bad.write_text(json.dumps({**QUESTION, "system": system_text, "prompt": prompt_text}), encoding="utf-8")
+        with pytest.raises(extract.Problem):
+            extract.load_question(bad)
+    good = tmp_path / "q.json"
+    good.write_text(json.dumps(SYSTEM_LAYOUT), encoding="utf-8")
+    assert extract.paper_in(extract.load_question(good)) == "system"
+
+
+def test_moving_the_paper_to_the_system_text_leaves_stored_extractions_current(root, reads):
+    """The layout is not part of an extraction's identity: a question file
+    that moves {{paper}} without a new version answers from what is stored."""
+    from corpus import extract
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    folder = extract.DIR / "smith2001a" / out["id"]
+    assert json.loads((folder / "runs" / "1.json").read_text()).get("paper_in") == "prompt"
+    again = extract.run("smith2001a", SYSTEM_LAYOUT, SUBJECT, [], reads=1)
+    assert again["id"] == out["id"] and again["ran"] == 0 and len(reads) == 1
+    assert extract.status(folder)["status"] == "current"
+
+
+def test_parts_and_image_only_reads_put_their_text_where_the_question_says(root, monkeypatch):
+    from corpus import extract, reader
+    import corpus.pdf.render as render
+    image = root / "page.jpg"
+    image.write_bytes(b"jpeg")
+    monkeypatch.setattr(render, "page_image", lambda key, page, **kw: (image, 9))
+    monkeypatch.setattr(extract, "WHOLE_CHARACTERS", 300)
+    monkeypatch.setattr(extract, "PART_CHARACTERS", 330)
+    pad = "Nothing of note is printed in this paragraph of the text at all. "
+    (root / "markdown" / "long2000a.md").write_text(
+        f"<!-- page 1 -->\n\nThe Kirtland Formation is late Campanian in age.\n\n{pad}\n\n"
+        f"<!-- page 2 -->\n\n{pad * 2}\n\n<!-- page 3 -->\n\nThe Kirtland is Maastrichtian.\n\n{pad}\n", encoding="utf-8")
+    calls = []
+
+    def fake(system, prompt, schema, images=None, **options):
+        calls.append((system, prompt, bool(images)))
+        return {"answer": {"mentioned": True, "figures": [], "definitions": [],
+                           "statements": [statement("The Kirtland is Maastrichtian.", 3)]}, "model": "test-model"}
+
+    monkeypatch.setattr(reader, "read", fake)
+    extract.run("long2000a", SYSTEM_LAYOUT, SUBJECT, [], depth="tail", pages=[3], image_only=True)
+    text_calls = [c for c in calls if not c[2]]
+    assert ["part 1 of 2" in s for s, _, _ in text_calls] == [True, False]
+    assert ["part 2 of 2" in s for s, _, _ in text_calls] == [False, True]
+    assert all("Kirtland" not in p.split("Unit: ")[0] and "{{paper}}" not in s + p for s, p, _ in calls)
+    system, prompt, _ = [c for c in calls if c[2]][0]
+    assert "is not supplied for this read" in system and "Maastrichtian" not in system + prompt
+
+
+def test_a_trial_run_is_stored_apart_and_changes_nothing_about_the_extractions(root, reads, tmp_path):
+    """A Haiku tail trial beside a stored tail extraction: the stored one
+    stays current and keeps answering; the trial is found, finished and
+    listed only as a trial."""
+    from corpus import extract
+    stored = extract.run("smith2001a", QUESTION, SUBJECT, [], depth="tail")
+    folder = extract.folder_of("smith2001a", stored["id"])
+    latest_before = (extract.DIR / "latest.json").read_text()
+    trial = extract.run("smith2001a", {**QUESTION, "version": 2}, SUBJECT, [], depth="tail", model="haiku",
+                        trial="haiku-tail")
+    assert trial["trial"] == "haiku-tail" and trial["ran"] == 1 and trial["status"] == "current"
+    assert trial["depth"] == "custom" and trial["id"] == stored["id"]          # the same name, in its own folder
+    home = extract.folder_of("smith2001a", trial["id"], "haiku-tail")
+    assert home.parent == extract.DIR / "smith2001a" / "trials" / "haiku-tail"
+    assert extract.extraction_folders("smith2001a") == [folder]
+    assert (extract.DIR / "latest.json").read_text() == latest_before        # version 2 recorded nowhere
+    assert extract.status(folder)["status"] == "current"
+    again = extract.run("smith2001a", QUESTION, SUBJECT, [], depth="tail")
+    assert again["id"] == stored["id"] and again["ran"] == 0                  # the stored read still answers
+    same = extract.run("smith2001a", {**QUESTION, "version": 2}, SUBJECT, [], depth="tail", model="haiku",
+                       trial="haiku-tail")
+    assert same["ran"] == 0 and same["id"] == trial["id"]
+    with pytest.raises(extract.Problem):
+        extract.run("smith2001a", QUESTION, SUBJECT, [], trial="Haiku tail")
+    shown = extract.describe(home, statements=True)
+    assert shown["trial"] == "haiku-tail" and shown["status"] == "current" and shown["statements"]
+    assert "output" in shown and "cache_read" in shown
+    assert extract.evict("smith2001a", trial["id"], "test", "haiku-tail")["status"] == "evicted"
+    assert extract.status(folder)["status"] == "current"
+
+
+def test_rename_merges_into_a_key_that_already_has_extractions(root, reads):
+    """A duplicate key retired in favour of the bib key: its extractions join
+    the bib key's, and stay current; a folder name taken there stops it."""
+    import shutil
+    from corpus import extract
+    md = root / "markdown"
+    shutil.copy(md / "smith2001a.md", md / "smith2001z.md")
+    kept = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1, trial="t")
+    moved = extract.run("smith2001z", QUESTION, SUBJECT, [], reads=1)
+    clash = extract.run("smith2001z", QUESTION, SUBJECT, [], reads=1, trial="t")
+    with pytest.raises(extract.Problem, match="already under smith2001a"):
+        extract.rename("smith2001z", "smith2001a")
+    assert extract.folder_of("smith2001z", moved["id"]).is_dir()                  # nothing moved
+    extract.evict("smith2001z", clash["id"], "test", "t")
+    shutil.rmtree(extract.folder_of("smith2001z", clash["id"], "t"))
+    (md / "smith2001z.md").unlink()
+    assert extract.rename("smith2001z", "smith2001a")
+    assert not (extract.DIR / "smith2001z").exists()
+    folder = extract.folder_of("smith2001a", moved["id"])
+    assert extract.status(folder)["status"] == "current"
+    assert extract.describe(folder)["key"] == "smith2001a"
+    assert extract.folder_of("smith2001a", kept["id"], "t").is_dir()
+    assert moved["id"] in (extract.DIR / "smith2001a" / "index.md").read_text()
+
+
+def test_extract_find_with_replaced_gives_the_statements_of_the_read_before(root, reads, monkeypatch, capsys):
+    import importlib.util
+    import sys
+    from corpus import extract
+    plain = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    again = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1, again=True)
+    spec = importlib.util.spec_from_file_location("extract_find", Path(__file__).resolve().parents[1] / "scripts" / "extract_find.py")
+    find = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(find)
+    monkeypatch.setattr(sys, "argv", ["extract_find", "--question", QUESTION["name"], "--subject", SUBJECT["slug"],
+                                      "--with-replaced"])
+    assert find.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    [row] = out["current"]
+    assert row["id"] == again["id"]
+    assert row["replaced"]["id"] == plain["id"] and row["replaced"]["status"] == "superseded"
+    assert len(row["replaced"]["statements"]) == 4
+    # Without the option nothing is added.
+    monkeypatch.setattr(sys, "argv", ["extract_find", "--question", QUESTION["name"], "--subject", SUBJECT["slug"]])
+    find.main()
+    assert "replaced" not in json.loads(capsys.readouterr().out)["current"][0]

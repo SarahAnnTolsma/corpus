@@ -100,6 +100,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus pdf extract-pages` | `pdf_extract_pages.py` | Cut a whole-volume PDF down to the article, in place |
 | `corpus pdf append-pages` | `pdf_append_pages.py` | Append pages from a source PDF |
 | `corpus pdf compress` | `pdf_compress.py` | Shrink an oversized scan (**drops the text layer**) |
+| `corpus pdf reencode-jpx` | `pdf_reencode_jpx.py` | Replace JPEG 2000 images with JPEG, keeping the text layer (dry run unless `--apply`; `--no-size-cap` to convert files that grow over 2x) |
 | `corpus pdf stitch` | `pdf_stitch.py` | `source_images/{key}/` → `pdfs/{key}.pdf` |
 | `corpus pdf photocopier` | `pdf_photocopier.py` | Same, flat-field-normalising phone photos of a volume |
 | `corpus pdf images` | `pdf_images.py` | Embedded figures of `--key K` → `pdf_images/K/` (on demand, gitignored; `/extract-images`) |
@@ -148,13 +149,13 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus search` | `search.py` | Query the index |
 | `corpus web` | `web.py` | Search, read and check papers in a browser: the text beside its PDF, kept on the same page (127.0.0.1:8765; `--open`) |
 | `corpus find` | `find.py` | Reading list for a set of names: which papers print them, how often, and the passages with their PDF page (passage index `index/passages.db`, refreshed on every query) |
-| `corpus quote check` | `quote_check.py` | Are the quotes on standard input verbatim in a paper, and on which page; `--context` adds the paragraph around each |
+| `corpus quote check` | `quote_check.py` | Are the quotes on standard input verbatim in a paper, and on which page; a quote that leaves out a few of the paper's words (a citation, a figure reference) comes back `found_with_gaps` with the words skipped; `--context` adds the paragraph around each |
 | `corpus page image` | `page_image.py` | Render one whole PDF page to a cached JPEG and print its path |
 | `corpus supplements` | `supplements.py` | Per paper: the supplements held under it, and the sentences (with page) where it mentions supplementary material; files it names matched to held supplements; leads for supplements not held. No model call |
 | `corpus page printed` | `page_printed.py` | The page number a paper prints on a PDF page (printed there, counted from neighbouring pages, or not known); `quote check` gives it as `printed_page` |
 | `corpus lookup` | `lookup.py` | Which paper is this: by DOI, or every manifest candidate for a reference-list entry, with its test and score |
 | `corpus extract run` | `extract_run.py` | Read a paper whole (one `claude -p` call per read on the subscription sign-in, no tools) for a question and subject; combine the reads, check every quote, store under `extractions/{key}/{id}/`. `--pages N,M` adds a read with those page images (it is given the paper's text too); `--pages N --image-only` a read given the images and no text, stored apart as an independent reading. A paper too long for one read is read in parts cut at page markers and stored as one extraction. Exit 0 all stored, 1 nothing stored, 4 some papers failed and the rest are stored, 3 usage limit |
-| `corpus extract show` / `find` | `extract_show.py`, `extract_find.py` | A paper's extractions, or every current one for a subject; stale, evicted and incomplete ones are never returned as current |
+| `corpus extract show` / `find` | `extract_show.py`, `extract_find.py` | A paper's extractions, or every current one for a subject; stale, evicted and incomplete ones are never returned as current; `find --with-replaced` adds, beside each current one, the statements of the read it replaced |
 | `corpus extract evict` / `strike` | `extract_evict.py`, `extract_strike.py` | Retire an extraction, or one statement (a struck quote arrives struck in later reads) |
 | `corpus extract cited-by` | `extract_cited_by.py` | The stored extractions whose statements cite a paper, by subject; matched when asked, so a newly added paper is found in earlier extractions |
 | `corpus extract recheck` | `extract_recheck.py` | Run today's quote and reference-entry checks over stored extractions and write what changed, with no model call |

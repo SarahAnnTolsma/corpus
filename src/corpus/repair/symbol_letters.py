@@ -57,6 +57,8 @@ TABLE: dict[tuple[str, str], str] = {
     ("AdvEls-ent7", "B"): "~", ("AdvEls-ent5", "1"): "°", ("AdvEls-ent2", "y"): "§",
     ("AdvPS3FDD77", "w"): "~", ("AdvPS3FDD77", "("): "°",
     ("AdvP3F4C13", "m"): "µ", ("AdvPS3F4C13", "m"): "µ", ("AdvPSMP13", "l"): "µ",
+    ("AdvP3F4C13", "d"): "δ", ("AdvP3F4C13", "D"): "Δ",   # ludvigson2015z: d13C, D13C (Symbol encoding, like its m = µ)
+    ("AdvP4721B4", "D"): "Δ",   # ludvigson2015z p. 9: italic Δ13C
     ("AdvP3EAA99", "m"): "µ", ("AdvP3F8D2B", "m"): "µ", ("AdvPS462D00", "m"): "µ",
     ("AdvP43A417", "m"): "µ", ("AdvPS4BD310", "m"): "µ", ("AdvP697C", "m"): "µ",
     ("AdvTTcd7bcd39", "m"): "µ", ("AdvTTab7e17fd", "m"): "µ", ("AdvTT5f4b71f8", "m"): "µ",

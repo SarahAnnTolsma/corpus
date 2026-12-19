@@ -249,7 +249,9 @@ def repair(doc, md: str, key: str, *, quiet: bool = False) -> tuple[str, dict]:
             # Only the characters this font actually drew are candidates. A
             # token like "6BeC" carries a real letter C next to a font-drawn
             # dash; selecting by character value would rewrite the C.
-            drawn = [c for c, m in zip(token, o["marks"]) if m and (key, c) in KEY_GLYPHS]
+            # A dash the font set as a word of its own ("Aptian e Cenomanian",
+            # spaces in the PDF) comes here too, with the en/em dash of GLYPHS.
+            drawn = [c for c, m in zip(token, o["marks"]) if m and (c in GLYPHS or (key, c) in KEY_GLYPHS)]
             if drawn:
                 short_ctx.append((o, token, fixed, drawn[0]))
             else:
@@ -307,9 +309,14 @@ def repair(doc, md: str, key: str, *, quiet: bool = False) -> tuple[str, dict]:
     # Standalone symbols, anchored on the words either side of them. Whitespace
     # is matched loosely because marker does not preserve the PDF's spacing
     # around a symbol, and the match must be unique or it is refused.
+    anchor = lambda o: (re.sub(r"\s+", " ", o["left"]).strip()[-16:],      # noqa: E731
+                        re.sub(r"\s+", " ", o["right"]).strip()[:16])
+    # The same words either side of the same symbol, as often as the PDF has
+    # them ("Galula Formation – Nsungwe Formation" twice): as many matches as
+    # that is not ambiguous, and all of them are written.
+    in_pdf = Counter((anchor(o), bad) for o, _, _, bad in short_ctx)
     for o, token, fixed, bad in short_ctx:
-        lft = re.sub(r"\s+", " ", o["left"]).strip()[-16:]
-        rgt = re.sub(r"\s+", " ", o["right"]).strip()[:16]
+        lft, rgt = anchor(o)
         if len(lft) < 3 or len(rgt) < 2:
             res["short"] += 1
             continue
@@ -324,22 +331,22 @@ def repair(doc, md: str, key: str, *, quiet: bool = False) -> tuple[str, dict]:
             continue
         pat = re.compile(loose(lft) + r"(\s*" + re.escape(bad) + r"\s*)" + loose(rgt))
         found = list(pat.finditer(flat))
-        if len(found) != 1:
+        if not found or len(found) != in_pdf[((lft, rgt), bad)]:
             res["short"] += 1
             if not quiet:
                 print(f"  ? {key}: {len(found)} match(es) for standalone "
                       f"{bad!r} in {lft!r} … {rgt!r}")
             continue
-        at = flat.index(bad, found[0].start(1), found[0].end(1))
-        pos = idx[at]
-        if new[pos] != bad:
+        spots = [idx[flat.index(bad, m.start(1), m.end(1))] for m in found]
+        if any(new[pos] != bad for pos in spots):
             res["short"] += 1
             continue
-        if not quiet:
-            print(f"  {key}  x1 (standalone)  {new[max(0,pos-30):pos]!r} "
-                  f"{bad!r} -> {fixed!r}")
-        new = new[:pos] + fixed + new[pos + 1:]
-        res["applied"] += 1
+        for pos in sorted(spots, reverse=True):      # one character each: offsets to the left stay valid
+            if not quiet:
+                print(f"  {key}  x1 (standalone)  {new[max(0,pos-30):pos]!r} "
+                      f"{bad!r} -> {fixed!r}")
+            new = new[:pos] + fixed + new[pos + 1:]
+            res["applied"] += 1
 
     # Second pass for the tokens the literal search could not find. Marker
     # linkifies bibliography entries and splits the token across the link

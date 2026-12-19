@@ -26,6 +26,11 @@ the cited-vs-PDF page mismatch, and whether the text layer carries
 manuscript line numbers (V: marker deletes lines and shifts table cells on
 those, so they go straight to vision OCR with --extra-context).
 
+A second table lists files of every type in supplementary/ (.pdf, .doc,
+.xlsx, .txt, ...) with no markdown and no record marking them as stored
+without it, with the command for each type; a name whose {parent}- prefix is
+no manifest key (a publisher's file name) is flagged for renaming.
+
 Examples:
 
   scripts/intake_discover.py
@@ -344,59 +349,96 @@ def print_table(pending: list[Pending]) -> None:
 
 
 
+SUPP_KINDS = {".pdf": "pdf", ".doc": "word", ".docx": "word", ".xls": "sheet", ".xlsx": "sheet",
+              ".txt": "text", ".csv": "text", ".tsv": "text", ".nex": "text", ".nexus": "text", ".tnt": "text"}
+
+
+def recorded_files(manifest: dict) -> set[str]:
+    """File names in supplementary/ that a parent's record already accounts
+    for: stored on purpose without markdown (`skipped`), or converted under a
+    markdown path of another name."""
+    done = set()
+    for entry in manifest.values():
+        for rec in (entry.get("supplementary") or {}).values():
+            path = rec.get("pdf_path")
+            if path and (rec.get("skipped") or not md_is_empty(ARCHIVE / (rec.get("markdown_path") or "-"))):
+                done.add(nfc(Path(path).name))
+    return done
+
+
 def gather_supplementary_pending(manifest: dict) -> list[dict]:
-    """Supplementary PDFs (supplementary/{parent}-{name}.pdf) that have no
-    converted markdown yet (markdown/supplementary/{stem}.md missing/empty).
-    Flags any whose {parent} prefix doesn't match a manifest key."""
+    """Files in supplementary/ of any type ({parent}-{name}.pdf, .doc, .xlsx,
+    .txt, ...) that have no converted markdown yet (markdown/supplementary/
+    {stem}.md missing or empty) and no parent record accounting for them.
+    Flags any whose {parent} prefix doesn't match a manifest key, which is how
+    a file dropped under its publisher's name (531_2014_1032_MOESM1_ESM.doc,
+    "Tab S1 scores.xls") shows up."""
     if not SUPP_PDF_DIR.exists():
         return []
     known_parents = set(manifest)
+    done = recorded_files(manifest)
     out: list[dict] = []
-    for pdf in sorted(SUPP_PDF_DIR.glob("*.pdf")):
-        stem = nfc(pdf.stem)
+    for path in sorted(SUPP_PDF_DIR.iterdir()):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        stem = nfc(path.stem)
         md = SUPP_MD_DIR / f"{stem}.md"
-        if not md_is_empty(md):
-            continue  # already converted
+        if not md_is_empty(md) or nfc(path.name) in done:
+            continue  # converted, or stored on purpose without markdown (e.g. a map sheet)
         parsed = resolve_parent(stem, known_parents)
         if parsed and ((manifest[parsed[0]].get("supplementary") or {})
                        .get(parsed[1]) or {}).get("skipped"):
-            continue  # stored on purpose without markdown (e.g. a map sheet)
-        try:
-            doc = pdfium.PdfDocument(str(pdf))
-            pp = len(doc)
-        except Exception:
-            doc, pp = None, None
+            continue
+        kind = SUPP_KINDS.get(path.suffix.lower(), "other")
+        doc = pp = None
+        if kind == "pdf":
+            try:
+                doc = pdfium.PdfDocument(str(path))
+                pp = len(doc)
+            except Exception:
+                doc, pp = None, None
         lined = has_line_numbers(doc) if doc is not None else False
         out.append({
             "line_numbers": lined,
             "stem": stem,
+            "file": nfc(path.name),
+            "kind": kind,
             "parent": parsed[0] if parsed else None,
             "name": parsed[1] if parsed else None,
             "pdf_pages": pp,
-            "pdf_size_kb": pdf.stat().st_size / 1024.0,
+            "pdf_size_kb": path.stat().st_size / 1024.0,
             "parent_ok": parsed is not None,
         })
     return out
+
+
+SUPP_HINT = {
+    "pdf": "marker --supplementary",
+    "word": "corpus convert doc --stem STEM",
+    "sheet": "corpus convert sheet --stem STEM",
+    "text": "by hand: tsv-table or text-verbatim (§8b)",
+    "other": "no converter for this type; look at it",
+}
 
 
 def print_supplementary(pending: list[dict]) -> None:
     if not pending:
         return
     print()
-    hdr = f"{'supplementary stem':40s} {'parent':22s} {'pp':>4s} {'KB':>7s}  note"
+    hdr = f"{'supplementary file':44s} {'parent':22s} {'pp':>4s} {'KB':>7s}  note"
     print(hdr)
     print("-" * len(hdr))
     for p in pending:
         parent = p["parent"] or "??"
-        pp = str(p["pdf_pages"]) if p["pdf_pages"] is not None else "?"
+        pp = str(p["pdf_pages"]) if p["pdf_pages"] is not None else "-" if p["kind"] != "pdf" else "?"
         size = f"{p['pdf_size_kb']:.0f}"
         if not p["parent_ok"]:
-            note = "⚠ NO PARENT KEY — check {parent}-{name} naming"
+            note = "⚠ NO PARENT KEY — rename to {parent}-{name}" + Path(p["file"]).suffix
         elif p.get("line_numbers"):
             note = "line-numbered → vision OCR with --extra-context (not marker)"
         else:
-            note = "marker --supplementary"
-        print(f"{p['stem']:40s} {parent:22s} {pp:>4s} {size:>7s}  {note}")
+            note = SUPP_HINT[p["kind"]].replace("STEM", p["stem"])
+        print(f"{p['file']:44s} {parent:22s} {pp:>4s} {size:>7s}  {note}")
     print(f"\n=== {len(pending)} supplementary pending ===")
 
 

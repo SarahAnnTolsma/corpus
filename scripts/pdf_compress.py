@@ -20,7 +20,7 @@ rollback and the source is uncommitted.
 Usage:
   ./.runtime/venv/bin/python scripts/pdf_compress.py KEY
   ./.runtime/venv/bin/python scripts/pdf_compress.py KEY --target-mb 90 \
-      --max-dim 2400 --jpeg-q 82 --keep-source ../KEY-full.pdf
+      --max-dim 2400 --jpeg-q 82 --keep-source "/path/outside/the/repo/{Author} {year} - {short title}.pdf"
 """
 import argparse
 import io

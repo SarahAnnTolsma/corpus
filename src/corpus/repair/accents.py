@@ -61,6 +61,8 @@ ACCENTS: dict[tuple[str, str, str], str] = {
     ("lindoso2019a", "AdvP4C4E59", "\x03"): GRAVE,
     ("lindoso2019a", "AdvP4C4E59", "~"): TILDE,
     ("lindoso2019a", "AdvP4C4E59", "^"): CIRCUM,
+    ("coria2019a", "AdvP4C4E59", "\x01"): ACUTE,         # "Cañadón Calcáreo", "Neuquén", p. 1 crop
+    ("coria2019a", "AdvP4C4E59", "~"): TILDE,
     ("ramírez-velasco2022a", "AdvP4C4E59", "\x01"): ACUTE,
     ("ramírez-velasco2022a", "AdvP4C4E59", "\x03"): GRAVE,
     ("ramírez-velasco2022a", "AdvP4C4E59", "~"): TILDE,

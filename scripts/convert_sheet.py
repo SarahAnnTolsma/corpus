@@ -11,7 +11,8 @@ One section per sheet, opened by a page marker: sheet N is page N. The table's
 header row is the column letters and its first column the row number, so a
 cell can be cited. Cells hold what Excel displays (a formula's cached value,
 a number in its cell format). A merged range is shown in its top-left cell as
-`{merged A1:B4}`; hidden sheets, rows and columns are included and named;
+`{merged A1:B4}`, and a filled cell's colour after its value as
+`{fill #CCFFCC}`; hidden sheets, rows and columns are included and named;
 cell comments are listed after the table. The record's "sheets" gives each
 sheet's size, and "large_sheets" the pages of sheets over 200,000 characters.
 
@@ -106,8 +107,9 @@ def main() -> int:
 
     notes = ("Workbook to markdown, one section and page marker per sheet (sheet N = page N); displayed values in "
              "their cell formats; a merged range is shown in its top-left cell as {merged A1:B4}; hidden sheets, rows "
-             "and columns included and named; cell comments listed after each table. Not carried: fill colours, "
-             "borders, fonts, column widths, images and embedded charts.")
+             "and columns included and named; cell comments listed after each table; text in bold shown as **bold**; "
+             "a filled cell's colour after its value as {fill #RRGGBB}. "
+             "Not carried: borders, other font styles, font colours, column widths, images and embedded charts.")
     if charts:
         notes += (f" Sheet {', '.join(map(str, charts))} is a chart of coloured and merged blocks: drawn as "
                   f"{chart_pages} page images in {chart_stem}.")
