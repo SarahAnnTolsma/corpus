@@ -12,8 +12,10 @@ conversion defects and markup do not fail a quotation that is really there:
   letters that have no decomposition spelt out (ı i, æ ae, œ oe, ø o, ł l,
   ß ss, đ ð d, þ th, ħ h, ŋ n), as the data repository folds them: a
   quotation of "vertebræ" as "vertebrae" is the same text;
-- quotation marks, hyphens and dashes removed (a hyphen at a line end may or
-  may not be real, so none of them count);
+- quotation marks, apostrophes, hyphens and dashes removed (a hyphen at a
+  line end may or may not be real, so none of them count), the modifier
+  letters a text layer gives for a typeset apostrophe or prime (ʼ ˈ ʹ ʺ ...)
+  among them, and every tilde-like sign (∼ ˜ ⁓ 〜) read as "~";
 - white space removed.
 
 fold() keeps, for every character of the folded text, the offset of the
@@ -48,6 +50,11 @@ REMOVED = re.compile(
 DROPPED = set("[]*_`\\#|"
               "'\"‘’‚‛“”„‟«»‹›′″"
               "-‐‑‒–—―−­")
+# Apostrophes, primes and double primes as a text layer extracts them, as
+# spacing modifier letters (Aguerd-n ˈTazoult); and the signs printed for
+# "approximately" (post ∼92 Ma). Not in folded_hash's folding (current=False).
+MODIFIER_QUOTES = set("ʹʺʻʼʽʾʿˈˊˋˮ")
+TILDES = set("∼˜⁓〜")
 
 
 # A quote split by a page break: each piece at least MIN_SPLIT folded
@@ -83,8 +90,10 @@ def fold(text: str, current: bool = True) -> tuple[str, list[int]]:
     for start, end in spans:
         for i in range(at, start):
             ch = text[i]
-            if ch.isspace() or ch in DROPPED or (current and ch == "^"):
+            if ch.isspace() or ch in DROPPED or (current and (ch == "^" or ch in MODIFIER_QUOTES)):
                 continue
+            if current and ch in TILDES:
+                ch = "~"
             if ch.isascii():
                 out.append(ch.lower())
                 index.append(i)

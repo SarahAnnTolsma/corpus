@@ -27,6 +27,14 @@ Examples:
   scripts/intake_acquire.py --keys-file /tmp/intake_keys.txt
   scripts/intake_acquire.py KEY --vision-ocr "1800s scan; skip marker"
   scripts/intake_acquire.py KEY --vision-ocr "book chapter scan; no text layer"
+  scripts/intake_acquire.py KEY --acquired-for "Author, A. 1975. Title. Journal 33: 5-15."
+
+A key not in the bib has no citation, so corpus lookup and cite_match know
+it only by the key and its markdown's first heading: a series title
+("Evolution of the therian mammals ... Part I") then matches every part of
+the series. Give the paper's citation with --acquired-for, copied from its
+first page; it is stored as acquisition.acquired_for, which cite_match reads
+for the stub's title, first author, year and pages.
 """
 from __future__ import annotations
 
@@ -69,8 +77,13 @@ def main() -> int:
                     help='acquisition.source value (default "manual")')
     ap.add_argument("--url", default=None,
                     help="acquisition.url, e.g. the manual download landing page")
+    ap.add_argument("--acquired-for", metavar="CITATION", default=None,
+                    help="the paper's full citation, for a key not in the bib "
+                         "(acquisition.acquired_for); one key per call")
     args = ap.parse_args()
     keys = load_keys(args)
+    if args.acquired_for and len(keys) != 1:
+        ap.error("--acquired-for takes exactly one key")
 
     manifest = manifest_load()
     now = datetime.now(timezone.utc).isoformat()
@@ -108,10 +121,12 @@ def main() -> int:
             "pdf_extended_at",
             "pdf_stitched_at", "pdf_source",
             "pdf_compressed_at", "pdf_compression",
-            "jp2_dir", "note",
+            "jp2_dir", "note", "notes", "acquired_for",
         ):
             if prior.get(fld) is not None:
                 acq[fld] = prior[fld]
+        if args.acquired_for:
+            acq["acquired_for"] = args.acquired_for.strip()
         manifest[k]["acquisition"] = acq
         if args.vision_ocr:
             conv = manifest[k].setdefault("conversion", {})
@@ -142,6 +157,14 @@ def main() -> int:
         print()
         print(f"Stub-orphans pending bib propagation ({len(orphans)}):")
         for k in orphans: print(f"  - {k}")
+    bare = [k for k in orphans if not manifest[k]["acquisition"].get("acquired_for")]
+    if bare:
+        print()
+        print(f"WARNING: no citation recorded for {len(bare)} stub(s). corpus lookup "
+              "matches them on their markdown's first heading only. Re-run per key "
+              'with --acquired-for "CITATION" (and the same --source/--url), or set '
+              "acquisition.acquired_for through corpus.manifest.update:")
+        for k in bare: print(f"  - {k}")
     return 0
 
 

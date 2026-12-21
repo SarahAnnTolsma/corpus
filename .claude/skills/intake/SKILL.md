@@ -54,9 +54,30 @@ Plus any keys the user explicitly named for re-conversion (e.g. "X.pdf has been 
 
 ### Orphans — process inline; flag at the end
 
-Orphans (PDFs whose key isn't in the manifest at all, shown as `in_m=ORPH`) are **not skipped**. The corpus may include reference-only papers that aren't in the upstream `open-paleo/data` bib, and PDFs are routinely dropped *ahead* of bib propagation (the open-paleo workflow pulls genus information from corpus papers before committing the bib entry). Process them through the normal classification + conversion path. The acquire script (§3) creates a stub manifest entry with `in_bib=False` and otherwise-blank citation metadata; `manifest_refresh.py` will overlay bib metadata and flip `in_bib=True` when the bib catches up.
+Orphans (PDFs whose key isn't in the manifest at all, shown as `in_m=ORPH`) are **not skipped**. The corpus may include reference-only papers that aren't in the upstream `open-paleo/data` bib, and PDFs are routinely dropped *ahead* of bib propagation (the open-paleo workflow pulls genus information from corpus papers before committing the bib entry). Process them through the normal classification + conversion path. A PDF dropped under a publisher's filename needs a key first: an orphan takes `{surname}{year}z` (then `y`, `x`), never the next free bib letter, which the bib may later give to another paper (`docs/notes/intake-manifest-keys.md`, "Orphan keys"). The acquire script (§3) creates a stub manifest entry with `in_bib=False` and otherwise-blank citation metadata; `manifest_refresh.py` will overlay bib metadata and flip `in_bib=True` when the bib catches up. Until then the stub has no title, author or year, so give each one its citation at §3 (`--acquired-for`).
 
 Flag the not-in-bib set in your final summary so the user knows which keys still need bib follow-up. If you suspect the bib already has new entries that should overlay before processing (e.g., the user mentions a recent push), run `/refresh-bib` first — but in the absence of that signal, just process.
+
+### Naming a dropped PDF: the key may already be taken
+
+`intake_discover.py` reads the DOI printed on page 1 (page 2 after a cover
+sheet) of every pending PDF and prints `⚠DOI` and a `⚠  DOI OF ANOTHER
+MANIFEST KEY` block when it is the DOI of a different manifest key. For a
+publisher-named file this usually means the paper is in the bib already
+(rename it to that key, not a `z` key) or already held (a corrected or
+re-downloaded copy); for an in-bib key it means a misfiled paper (stop and
+ask). A paper with no DOI on its pages gets no warning, so the rename itself
+is the second guard:
+
+- Rename in a command of its own (`mv -n`), then confirm `pdfs/{key}.pdf` is
+  the new file before running anything else. Never put the rename and a
+  conversion in the same batch of commands: a refused `mv -n` leaves the
+  held PDF at `pdfs/{key}.pdf`, and a `--force` conversion queued behind it
+  overwrites the held markdown with no warning.
+- If `pdfs/{key}.pdf` exists, the drop is a replacement candidate, not a new
+  paper. Compare its per-page text with the held copy, report the
+  differences (a corrected online version can change specimen numbers),
+  and continue as Path D only once the replacement is decided.
 
 ### Failed-fetch sentinels on keys already processed
 
@@ -140,6 +161,13 @@ Use the acquire script. It creates stub-orphan manifest entries for keys not yet
 ```
 
 `--source` (default `manual`) and `--url` set `acquisition.source` and `acquisition.url` when the PDF came from somewhere worth recording.
+
+**A key not in the bib needs `--acquired-for "CITATION"`** (one key per call), the full citation copied from the paper's first page: authors, year, title, journal, volume and pages. `corpus lookup` and `cite_match` read the stub's title, first author, year and pages from it. Without it they have only the markdown's first heading, and a series title then matches every part of the series: `kielan-jaworowska1975y` (Part I, 1975) was accepted at score 1.0 for Part III (1979) until its citation was recorded. A citation in `acquisition.notes` is not read. The script warns about stubs created without one.
+
+```bash
+./.runtime/venv/bin/python scripts/intake_acquire.py KEY --acquired-for \
+    "Kielan-Jaworowska, Z. 1975. Evolution of the therian mammals in the Late Cretaceous of Asia. Part I. Deltatheridiidae. Palaeontologia Polonica 33: 103-131."
+```
 
 The script prints a "stub-orphans pending bib propagation" list at the end — those carry through to step 10 (list them in the commit message + final summary).
 

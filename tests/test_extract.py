@@ -33,6 +33,14 @@ def test_fold_spells_out_letters_without_a_decomposition_but_the_stored_hash_doe
     assert quotes.folded_hash("vertebræ") == quotes.folded_hash("Vertebræ")
 
 
+def test_fold_treats_modifier_letter_apostrophes_and_tilde_signs_as_their_plain_forms():
+    p = part("<!-- page 9 -->\n\nthe Amezraï and Aguerd-n ˈTazoult formations, post ∼92 Ma, and ˜10 mm\n")
+    assert quotes.check([p], "the Amezraï and Aguerd-n'Tazoult formations, post ~92 Ma, and ~10 mm")["found"]
+    assert not quotes.check([p], "Aguerd-n'Tazoult formations, post 92 Ma")["found"]
+    # Stored extractions keep the folding they were hashed with.
+    assert quotes.folded_hash("n ˈT ∼9") != quotes.folded_hash("n'T ~9")
+
+
 def test_a_quote_that_leaves_out_a_citation_is_found_with_gaps_and_says_what_it_left_out():
     p = part("<!-- page 4 -->\n\nThe beds (late Albian–early Cenomanian; Gray et al. 2002) yield the "
              "holotype (Fig. 1).\n\nThe beds are not Cenomanian.\n")
@@ -183,6 +191,20 @@ def test_passage_index_matches_names_across_line_end_hyphens(root):
     assert passages.refresh(con)["removed"] == 2
     assert all(e["key"] == "smith2001a" for e in passages.search(con, ["Kirtland"]).values())
 
+
+
+def test_passage_index_finds_cyrillic_and_greek_letters_its_tokenizer_keeps_whole(root):
+    from corpus import passages
+    (root / "markdown" / "stankevich1976z.md").write_text(
+        "<!-- page 1 -->\n\nОтложения нэмэгэтинской свиты у Байшин и ёлки; ὁ λόγος. Cañadón and Canadon.\n",
+        encoding="utf-8")
+    con = passages.connect()
+    passages.refresh(con)
+    for name in ("нэмэгэтинской", "Байшин", "ёлки", "λόγος", "Canadon", "Cañadón"):
+        assert any(e["key"] == "stankevich1976z" for e in passages.search(con, [name]).values()), name
+    assert passages.words_of("Байшин") == ["байшин"]
+    assert passages.count_in(passages.pattern_of("Cañadón"), "Cañadón and Canadon") == 2
+    assert passages.count_in(passages.pattern_of("Байшин"), "у Байшин") == 1
 
 QUESTION = {
     "name": "ages", "version": 1, "system": "Report what is printed.",
