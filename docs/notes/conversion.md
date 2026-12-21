@@ -37,7 +37,12 @@ When the PDF is a whole volume but the cited article is a few pages, run `script
 
 ### Two-page spread scans: convert_spread.py, and check them without qc_textlayer
 A scan photographed or copied two facing pages at a time arrives as landscape PDF pages. Marker and `convert_vision.py` read each spread as one page and run the two pages' columns together; use `scripts/convert_spread.py --key KEY`, which splits each landscape page at the gutter and OCRs one book page per image. Portrait pages (a full-page plate scanned on its own) pass through whole without `--no-split`; that flag is only for a landscape page that is one wide plate. Run `--dry-run` first and compare its book-page count with the cited page range: a spread with a blank half (the verso before the first page, the page after the last) adds one, and the OCR marks it as a blank page or `[ILLEGIBLE]`, which should be relabelled blank after checking the image. The `<!-- page N -->` markers count PDF pages, so each marker holds two book pages.
-`qc_textlayer.py` reports a spread's text layer as UNUSABLE (about 4% agreement) whatever its quality, because the layer's reading order runs across both halves. Check instead with an order-free test: per PDF page, the share of the layer's words of six letters or more that occur in that page's markdown, then list the words missing from the whole file. On a scanner-OCR layer these are the layer's own misreads and the halves of hyphenated words; anything else is a real drop. Worked example: `galton1998z` (17 spreads and one plate page; only the first page's journal header and publisher footer were missing).
+**`ocr_spread_pdf.py` conversions placed marker N at book page N (found 2026-12-19).** In zherikhin1978a (103 PDF pages, 205 book pages) the markers "added from the vision cache" stood at book pages 1-103, so every page after p. 1 was cited wrong and the second half of the book sat under "page 103"; the translation had no markers. Fixed in fa6625f5: each book page located in the markdown by its cached text (`quotes.fold`), marker k put at book page 2k-2 (PDF p. 1 being a single page), and the translation's markers placed by aligning paragraphs. The same placement was in leanza1999a and wagstaff1989a (their last marker sat about halfway through the text) and young1941z had no markers; all three fixed the same way on 2026-12-19, with the book pages per PDF page given from the page shapes (portrait one page, landscape two, a wide plate one). Check: the last marker of a spread paper should sit near the end of the file.
+
+### Born-digital two-page spreads: marker reads them in order; check, then record the page mapping
+A born-digital PDF exported as spreads (landscape pages holding two printed pages, often with a portrait first page) needs neither `convert_spread.py` nor a split: marker read every spread of one such paper left page first, columns in order. Check it per spread with the text layer: take the left and right halves (`get_text_bounded(left=, right=)`), sample 6-word probes from each, and confirm every left-half probe sits before every right-half probe in that page's markdown; probes taken from quarter-width column strips mislead, since a caption spanning both columns lands in either. Marker's tables on such pages still fail like any other (a specimen table's rows shifted between species), and the vision re-read of a whole spread passes the table judge with every number of the layer. The `<!-- page N -->` markers count PDF pages, so write the printed-page mapping into `conversion.page_markers`.
+
+`qc_textlayer.py` reports a spread's text layer as UNUSABLE (about 4% agreement) whatever its quality, because the layer's reading order runs across both halves. Check instead with an order-free test: per PDF page, the share of the layer's words of six letters or more that occur in that page's markdown, then list the words missing from the whole file. On a scanner-OCR layer these are the layer's own misreads and the halves of hyphenated words; anything else is a real drop. Worked example: `galton1998b` (17 spreads and one plate page; only the first page's journal header and publisher footer were missing).
 
 ### Compressing oversized scans
 `scripts/pdf_compress.py KEY` re-renders pages to JPEG and steps `max_dim` down until under `--target-mb` (default 90, the LFS soft cap); after the dimension floor it lowers JPEG quality to a floor of 58. Always pass `--keep-source` with a path outside the repository, in the folder where you keep full sources and named so you can find the paper again (`"{Author} {year} - {short title}.pdf"`), because the source is uncommitted at intake. Not the folder above the repository: originals left there go unnoticed. If a run fails, restore the source backup before re-running; never re-compress an already-compressed output.
@@ -392,6 +397,23 @@ length with its text layer (under 15% with a layer over 1,500 characters:
 neighbouring articles and blank guard sheets) and
 `grep -l 'VISION OCR FAILED' markdown/*.md`.
 
+### Vision reads each page alone: words split at a page break, and duplicated scan pages
+Vision transcribes the hyphen at the foot of a page as printed, so a word
+broken over a page break stays broken across the page marker ("(Mar-" /
+"TINSON *et al.*", 2026-12-19, in four papers). Find them with a page whose
+text ends in a letter and a hyphen, and join the word at the end of the page
+where it starts, in the markdown and in both pages' cache entries. A figure
+description can sit between the two halves (carpenter2011z pp. 28-29).
+The same per-page reading cannot see that a scan repeats a page.
+carpenter2011z's PDF has printed p. 12 twice (PDF pp. 13 and 14). It showed
+up only as a paragraph that occurred twice. Count the pages first: a 61-page
+article with an issue cover made 63, one too many. To find one, compare each
+pair of pages' vision text (`difflib` `quick_ratio` over 0.8). Plate
+explanations of the same species also score high, so read the pair. Keep the
+PDF as it is, so page numbers already cited stay valid, and replace the
+second copy's markdown and cache entry with a `[DUPLICATE PAGE: ...]` pointer
+to the first.
+
 ### Conversions without page markers
 
 47 papers had none on 2026-12-10 (conversions older than the markers), so
@@ -400,6 +422,15 @@ page-markers` placed them in 17: by each page's own text where a vision
 cache or a text layer exists, at the `---` page separators for a vision
 conversion whose cache is gone. A marker can sit a line or two late (a
 running head above the anchor stays with the page before), never early.
+Two faults to check after placing: when a page starts inside a table row
+(the anchor found partway along a pipe-table line), the row is split
+around the marker, leaving a `| ` fragment on the page before; rejoin it
+and put the marker above the row. In a character matrix the taxon heading
+printed at the top of a page stays on the page before, and a matrix row
+holds no words, so check those pages by their taxon names against the
+layer, not by word overlap. Placing markers also assumes the PDF is the
+one the markdown came from: check the page count against
+`conversion.page_count` first.
 Left: image-only PDFs converted by marker with no cache (barta2021a,
 brusatte2012b, ibrahim2020a, ...), scope-limited conversions of a larger
 PDF, and translations whose original has markers but which were translated
@@ -536,6 +567,8 @@ A second call of `table_judge.judge_all` in one process printed "Event loop is c
 - A list of older papers costs more than the first batch suggested: 114 papers, $19.47 ($0.17 a paper), because 19 had a scan-OCR layer and a damaged page and were converted whole ($0.14-1.83 each).
 - **Exclude papers already cleaned at intake** (`--exclude`): a batch re-converted a paper whole and replaced a hand-corrected page. A whole conversion discards hand corrections; restore them from git (`git show HEAD:markdown/K.md`) page by page.
 - **A table caption with no table** (`tables.captions_without_table`): marker sometimes keeps "TABLE 13. ..." and omits the body (sullivan2006a p. 2). The judge sees no table, so nothing is flagged. 87 marker papers, 140 pages across the corpus on 2026-12-09; the batch command now repairs such pages.
+- **A continuation table set as loose text** has no caption either, so neither check flags it: on malkani2023z p. 51 marker wrote the row labels as one-line paragraphs ("Referred Elements", "Referred localities", "Horizon/ Formation") followed by one run-on cell. After a batch, look for pages with five or more consecutive short paragraphs and no table rows, and repair those with `--pages`; systematic-palaeontology hierarchies ("Dinosauria [14];", "Sauropoda [16];") look the same and are prose.
+- **A sideways table printed as an image** (no text layer, so the "rebuild from the layer" route below does not apply) overran the page read's 16,000-token cap (malkani2025z p. 30, 27 columns). Read upright, the same page took 7,690 tokens: render it with `page.render(scale=200/72, rotation=90)`, fit it to 1,568 px, and call `ocr_one_page` with `repair_table_pages`'s own prompt and prompt id (`select_prompt(..., CONTEXT)` + `"+tables-v1"`) into `.runtime/cache/vision/KEY/table-pages/`. Then `repair table-pages --pages N --apply` takes the cached read and judges it. Check it cell by cell against the rotated image; with no layer, "numbers in the text layer" says nothing (3/43 there).
 - "numbers in the text layer N/M" is only evidence where the page's layer has numbers; pages whose tables are images have none (jones2026c), and the repair now says so instead of printing 0/M.
 - A translated paper that is re-OCR'd: delete `K.original.md` and `.runtime/cache/translation/K/original.md`, then `convert_translate.py --key K --src-lang LANG`, or the old original stays beside the new text (dias-brito2001a).
 - Outstanding work is tracked in the manifest (`conversion.table_check`, `conversion.text_layer`, `conversion.table_pages_unresolved`) and listed by `corpus report outstanding`.
@@ -713,3 +746,24 @@ any chunk `--verbose` lists far above 1.0, however short.
 ## A wide distribution chart the table repair cannot read: by hand, checked by its own summary (2026-12-18)
 
 P. 30 of Sheng et al., on the age of the Mesozoic red beds and coal measures of Sichuan and Yunnan, a sideways chart of 25 ostracod and charophyte taxa against 23 localities grouped by unit, came back from vision with only its name column, and `corpus repair table-pages` held the re-read back. Reading it by eye works: render the page at 400 dpi with pypdfium2, turn it upright (PIL `rotate(90, expand=True)` for a table printed with its top at the right), and cut it into strips of five to nine columns, pasting the row-label column to the left of each strip, so every mark is read against its row name. Most such charts end in summary columns (here "combined comparison" by region). Check them against the union of the locality columns they summarise. Two of three matched cell for cell, which confirms the reading. The third left out two taxa its own locality columns mark: that is the paper's own omission. Keep it as printed and say so under the table. The table judge could not settle a table this wide (its answer ran out mid-reason, verdict "unclear"), so the union check is the evidence. Write the chart as HTML, with spanned header rows for region, unit, county and locality.
+
+## A published PDF with a hidden review-copy text layer (2026-12-19)
+
+Some published PDFs (seen in an MDPI *Diversity* article) carry, under the
+printed page, the invisible text layer of the review copy: its running line
+reads "x FOR PEER REVIEW". Marker reads both layers, so passages and
+captions come out twice, one copy sometimes broken into a neighbouring
+table, and pages that print only figures gain body text. Detect it with a
+search of the text layer:
+
+```bash
+./.runtime/venv/bin/python -c "
+import pypdfium2 as p; d=p.PdfDocument('pdfs/KEY.pdf')
+print(sum('FOR PEER REVIEW' in d[i].get_textpage().get_text_bounded() for i in range(len(d))))"
+```
+
+Convert the paper whole by vision. Marker cannot separate the layers.
+`qc_textlayer.py` then shows low word shares on the affected pages: the
+hidden text is not printed there. Check instead that each layer sentence is
+found somewhere in the file (`corpus quote check` with a few words of each);
+what is left over is clipped words of the hidden layer.

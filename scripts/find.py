@@ -97,7 +97,7 @@ def main() -> int:
             listed = in_references(start, end)
             for name in matched:
                 # The index matched the phrase; count it in the text, at least once.
-                count = max(1, len(patterns[name].findall(body)))
+                count = max(1, passages.count_in(patterns[name], body))
                 paper["names"][name] = paper["names"].get(name, 0) + count
                 if not listed:
                     outside = paper["names_outside_references"]

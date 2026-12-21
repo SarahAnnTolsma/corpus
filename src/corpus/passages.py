@@ -144,19 +144,46 @@ def _forget(con: sqlite3.Connection, name: str) -> None:
     con.execute("DELETE FROM files WHERE path = ?", (name,))
 
 
+_TOKENIZER: sqlite3.Connection | None = None
+
+
 def words_of(name: str) -> list[str]:
-    """The words of a name as the index tokenizes them."""
+    """The words of a name as the index tokenizes them, by the index's own
+    tokenizer: unicode61 folds the accents of Latin letters only, so a
+    Cyrillic й or a Greek ά stays whole in the index and must stay whole
+    in the query ("Байшин" is not "баишин")."""
+    global _TOKENIZER
+    if _TOKENIZER is None:
+        _TOKENIZER = sqlite3.connect(":memory:")
+        _TOKENIZER.executescript("""
+            CREATE VIRTUAL TABLE words USING fts5(x, tokenize = 'unicode61 remove_diacritics 2');
+            CREATE VIRTUAL TABLE terms USING fts5vocab(words, 'instance');""")
+    con = _TOKENIZER
+    con.execute("DELETE FROM words")
+    con.execute("INSERT INTO words (rowid, x) VALUES (1, ?)", (unicodedata.normalize("NFC", name).replace("_", " "),))
+    return [row[0] for row in con.execute("SELECT term FROM terms ORDER BY offset")]
+
+
+def folded_words(name: str) -> list[str]:
+    """The words of a name with every accent removed, in any script."""
     flat = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
     return [w.lower() for w in re.findall(r"\w+", flat.replace("_", " "))]
 
 
 def pattern_of(name: str) -> re.Pattern:
-    """A pattern that finds the name in a passage's text, for counting."""
+    """A pattern that finds the name in a passage's text, for counting. Use
+    it on the text in NFKD form (see count_in), where every accent is a
+    separate mark it allows."""
     gap = r"(?:[\W_]|</?[A-Za-z][^<>\n]*>)*"
     letters = []
-    for word in words_of(name):
+    for word in folded_words(name):
         letters.append("".join(re.escape(ch) + r"[̀-ͯ]*" for ch in word))
     return re.compile(r"(?<!\w)" + gap.join(letters) + r"(?!\w)", re.I)
+
+
+def count_in(pattern: re.Pattern, text: str) -> int:
+    """How often pattern_of's pattern occurs in text."""
+    return len(pattern.findall(unicodedata.normalize("NFKD", text)))
 
 
 def search(con: sqlite3.Connection, names: list[str]) -> dict:

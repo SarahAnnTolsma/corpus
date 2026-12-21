@@ -26,6 +26,11 @@ the cited-vs-PDF page mismatch, and whether the text layer carries
 manuscript line numbers (V: marker deletes lines and shifts table cells on
 those, so they go straight to vision OCR with --extra-context).
 
+Each pending PDF's page 1 (page 2 after a cover sheet) is also read for a
+DOI: when it is the DOI of a different manifest key, the row is flagged
+⚠DOI. A publisher-named drop is then a paper the bib already keys or one
+already held (a corrected copy), and an in-bib key holds a misfiled paper.
+
 A second table lists files of every type in supplementary/ (.pdf, .doc,
 .xlsx, .txt, ...) with no markdown and no record marking them as stored
 without it, with the command for each type; a name whose {parent}- prefix is
@@ -103,6 +108,58 @@ def detect_split_collision(key: str, universe: set[str]) -> str | None:
     return f"bare key next to split(s) {sib_list}{tail}"
 
 
+DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s\"<>\]]+")
+
+
+def doi_index(manifest: dict) -> dict[str, str]:
+    """Lowercased DOI -> manifest key, from citation.doi or the entry's doi."""
+    idx: dict[str, str] = {}
+    for k, e in manifest.items():
+        doi = (e.get("citation") or {}).get("doi") or e.get("doi")
+        if doi:
+            idx.setdefault(doi.lower().strip(), k)
+    return idx
+
+
+def page_dois(pdf) -> set[str]:
+    """Lowercased DOIs printed on page 1 of the text layer, or on page 2 when
+    page 1 has none (a publisher cover sheet can be page 1 or not). A DOI
+    broken over two lines is read both ways."""
+    found: set[str] = set()
+    for i in range(min(2, len(pdf))):
+        text = pdf[i].get_textpage().get_text_bounded()
+        for t in (text, re.sub(r"\s*\r?\n\s*", "", text)):
+            found |= {m.group(0).rstrip(".,;)").lower() for m in DOI_RE.finditer(t)}
+        if found:
+            break
+    return found
+
+
+def detect_doi_match(key: str, pdf, manifest: dict, by_doi: dict[str, str]) -> str | None:
+    """A warning when the PDF's own pages carry the DOI of a manifest key
+    other than `key`, or None. An orphan under a publisher's file name can be
+    a paper already held (a corrected or re-downloaded copy) or one the bib
+    names under a key; an in-bib key can hold a misfiled paper. Silent when
+    the key's own DOI is among those printed, since a reference list on
+    page 1 can cite other held papers."""
+    try:
+        found = page_dois(pdf)
+    except Exception:
+        return None
+    entry = manifest.get(key) or {}
+    own = ((entry.get("citation") or {}).get("doi") or entry.get("doi") or "").lower().strip()
+    if own and own in found:
+        return None
+    hits = sorted({by_doi[d] for d in found if d in by_doi and by_doi[d] != key})
+    if not hits:
+        return None
+    parts = []
+    for k in hits:
+        held = (PDF_DIR / f"{k}.pdf").exists()
+        parts.append(f"{k} ({'held: pdfs/' + k + '.pdf exists' if held else 'no PDF yet'})")
+    return "page 1 carries the DOI of " + ", ".join(parts)
+
+
 def git_status_pdfs() -> tuple[set[str], set[str]]:
     """Return (untracked_keys, modified_keys) for pdfs/*.pdf via git status."""
     try:
@@ -149,6 +206,7 @@ class Pending:
     path_hint: str          # "A" | "B" | "C" | "D" | "V" | "?"
     note: str               # extra free-form classification context
     split_warn: str | None  # bare-key-next-to-split-key collision warning
+    doi_warn: str | None = None  # page 1 carries another manifest key's DOI
 
 
 def parse_cited_pages(pages_field: str | None) -> int | None:
@@ -232,6 +290,7 @@ def gather_pending(manifest: dict) -> list[Pending]:
     # entry plus every PDF on disk. A bare pending key whose split siblings
     # live here should be renamed before intake.
     universe = set(manifest) | disk_keys
+    by_doi = doi_index(manifest)
 
     # Acquired PDFs that were never converted: what the fetchers downloaded.
     # Where pdfs/ is gitignored (a public checkout) git status never reports
@@ -314,6 +373,7 @@ def gather_pending(manifest: dict) -> list[Pending]:
             path_hint=path_hint,
             note=note,
             split_warn=detect_split_collision(k, universe),
+            doi_warn=detect_doi_match(k, pdf, manifest, by_doi) if pdf is not None else None,
         ))
     return out
 
@@ -331,7 +391,7 @@ def print_table(pending: list[Pending]) -> None:
         year = str(p.year) if p.year else "?"
         pp = str(p.pdf_pages) if p.pdf_pages is not None else "?"
         size = f"{p.pdf_size_kb:.0f}" if p.pdf_size_kb is not None else "?"
-        flag = "  ⚠SPLIT" if p.split_warn else ""
+        flag = ("  ⚠SPLIT" if p.split_warn else "") + ("  ⚠DOI" if p.doi_warn else "")
         print(f"{p.key:28s} {p.git_state:11s} {in_m:5s} {in_bib:6s} {year:4s} {pp:>5s} {size:>7s} {p.path_hint}  {p.note}{flag}")
     print()
     paths = {}
@@ -346,6 +406,15 @@ def print_table(pending: list[Pending]) -> None:
         print("⚠  SPLIT-KEY COLLISION — rename before intake:")
         for p in collisions:
             print(f"     {p.key}: {p.split_warn}")
+
+    doi_hits = [p for p in pending if p.doi_warn]
+    if doi_hits:
+        print()
+        print("⚠  DOI OF ANOTHER MANIFEST KEY — check before renaming or converting:")
+        for p in doi_hits:
+            print(f"     {p.key}: {p.doi_warn}")
+        print("     held → compare with the held copy; a replacement goes in as Path D."
+              " no PDF yet → rename to that key. Misfiled in-bib key → stop and ask.")
 
 
 
