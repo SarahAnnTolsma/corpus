@@ -1379,10 +1379,64 @@ def _all_folders(key: str) -> list[Path]:
 
 
 def rename(old: str, new: str) -> bool:
-    """Move a paper's extractions to a new citation key (a bib rename, or a
-    duplicate key retired in favour of the one the bib uses).
+    """Move a paper's extractions, and its supplements' ({old}-{name}), to a
+    new citation key (a bib rename, or a duplicate key retired in favour of
+    the one the bib uses). True when there were any.
 
-    The markdown must already be under the new key. The stored keys and file
+    The markdown, the supplements' included, must already be under the new
+    key. Notes of ours in that text that name the old key are rewritten too
+    (_rename_mentions), and the extractions stay current."""
+    supplements = [d.name for d in sorted(DIR.iterdir()) if d.is_dir() and d.name.startswith(old + "-")
+                   and not (ROOT / "markdown" / f"{d.name}.md").is_file()] if DIR.is_dir() else []
+    moved = [_rename_folders(name, new + name[len(old):]) for name in [old, *supplements]]
+    _rename_mentions(old, new)
+    return any(moved)
+
+
+def _rename_mentions(old: str, new: str) -> list[str]:
+    """Rewrite the old key where the paper's own markdown names it (a note such
+    as "see {old}-erratum"); returns the files changed.
+
+    A key is the archive's name for the paper, never the paper's text, so an
+    extraction whose recorded hash matched the file before the rewrite gets
+    the hash of the file after it. One that did not match is left alone: its
+    text had changed already, and it stays stale."""
+    mention = re.compile(rf"(?<![\w-]){re.escape(old)}(?![a-z0-9])")
+    markdown = ROOT / "markdown"
+    files = [markdown / f"{new}.md", markdown / f"{new}.original.md"]
+    if (markdown / "supplementary").is_dir():
+        files += sorted(p for p in (markdown / "supplementary").iterdir()
+                        if p.name.startswith(new + "-") and p.suffix == ".md")
+    changed = {}
+    with locked():
+        for path in files:
+            if not path.is_file():
+                continue
+            before = path.read_bytes()
+            text = before.decode("utf-8", errors="replace")
+            after = mention.sub(lambda _: new, text)
+            if after == text:
+                continue
+            atomic_write_text(path, after)
+            changed[str(path.relative_to(ROOT))] = (
+                {"sha256": hashlib.sha256(before).hexdigest(), "folded_sha256": quotes.folded_hash(text)},
+                {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "folded_sha256": quotes.folded_hash(after)})
+        if changed:
+            for home in [d for d in DIR.iterdir() if d.name == new or d.name.startswith(new + "-")]:
+                for folder in _all_folders(home.name):
+                    request, touched = read_json(folder / "request.json"), False
+                    for recorded in request["files"]:
+                        was, now_is = changed.get(recorded["path"], ({}, {}))
+                        for name in now_is:
+                            if recorded.get(name) == was[name]:
+                                recorded[name], touched = now_is[name], True
+                    if touched:
+                        store(folder / "request.json", request)
+    return sorted(changed)
+
+
+def _rename_folders(old: str, new: str) -> bool:
+    """One key's extraction folders moved to another key. The stored keys and file
     paths are rewritten; the hashes are of the text, which a rename does not
     change, so the extractions stay current. When the new key already has
     extractions, each folder is moved in beside them, and nothing moves if

@@ -432,6 +432,33 @@ def test_rename_moves_extractions_with_the_key_and_keeps_them_current(root, read
     assert again["id"] == out["id"] and again["ran"] == 0 and again["statements"] == 4
 
 
+def test_rename_takes_supplements_and_our_mentions_of_the_key_and_a_changed_text_stays_stale(root, reads):
+    from corpus import extract
+    md = root / "markdown"
+    (md / "supplementary").mkdir(exist_ok=True)
+    paper = md / "smith2001a.md"
+    text = paper.read_text(encoding="utf-8")
+    paper.write_text(text + "\n[Erratum: see smith2001a-erratum.]\n", encoding="utf-8")
+    (md / "supplementary" / "smith2001a-erratum.md").write_text(text, encoding="utf-8")
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    extra = extract.run("smith2001a-erratum", QUESTION, SUBJECT, [], reads=1)
+    paper.rename(md / "smith2001b.md")
+    (md / "supplementary" / "smith2001a-erratum.md").rename(md / "supplementary" / "smith2001b-erratum.md")
+    assert extract.rename("smith2001a", "smith2001b")
+    assert not (extract.DIR / "smith2001a-erratum").exists()
+    renamed = (md / "smith2001b.md").read_text(encoding="utf-8")
+    assert "see smith2001b-erratum." in renamed and "smith2001a" not in renamed
+    assert extract.status(extract.folder_of("smith2001b", out["id"]))["status"] == "current"
+    assert extract.status(extract.folder_of("smith2001b-erratum", extra["id"]))["status"] == "current"
+
+    # The paper's text changes, then the key: the rename does not hide it.
+    (md / "smith2001b.md").write_text(renamed + "\nA sentence the read never saw.\n", encoding="utf-8")
+    (md / "smith2001b.md").rename(md / "smith2001c.md")
+    extract.rename("smith2001b", "smith2001c")
+    assert "see smith2001c-erratum." in (md / "smith2001c.md").read_text(encoding="utf-8")
+    assert extract.status(extract.folder_of("smith2001c", out["id"]))["status"] == "stale"
+
+
 def test_newest_extraction_is_current_and_eviction_restores_the_one_before(root, reads):
     from corpus import extract
     plain = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
