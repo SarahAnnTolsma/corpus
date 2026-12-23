@@ -575,6 +575,11 @@ WILEY_STAMP_RE = re.compile(
 GSA_STAMP_RE = re.compile(
     r"[ \t]*Downloaded from \[?[\w.]*gsapubs\.org/?\]?(?:\([^)\s]*\))?"
     r" on [A-Z][a-z]+ \d{1,2}, \d{4}")
+# Per-page Oxford University Press download stamp, removed globally
+# (self-gating on the host and the "by NAME on D Month YYYY" ending).
+OUP_STAMP_RE = re.compile(
+    r"[ \t]*Downloaded from (?:https?://)?academic\.oup\.com/\S+"
+    r" by [^\n]{1,200}? on \d{1,2} [A-Z][a-z]+ \d{4}")
 
 
 def strip_gsa(text: str) -> tuple[str, list[str]]:
@@ -672,6 +677,41 @@ def strip_nmgs(text: str) -> tuple[str, list[str]]:
     new_text = "\n\n".join(blocks[:lo] + blocks[hi:]).lstrip("\n")
     if new_text and not new_text.endswith("\n"):
         new_text += "\n"
+    return new_text, [" ".join(b.split())[:90] for b in removed]
+
+
+# JSTOR "Early Journal Content" cover (pre-1923 articles, also on archive.org):
+# a heading, a paragraph on the collection, and the "JSTOR is a digital library"
+# blurb. It carries no citation, so the whole run is removed. Gated on the
+# heading; only the contiguous run around it goes.
+EJC_GATE = re.compile(r"^#*\s*\**Early Journal Content on JSTOR, Free to Anyone in the World", re.IGNORECASE)
+EJC_COVER_RE = [re.compile(p) for p in [
+    r"^\[FIGURE: JSTOR logo",
+    r"^#*\s*\**Early Journal Content on JSTOR, Free to Anyone",
+    r"^This article is one of nearly 500,000 scholarly works digitized",
+    r"^Known as the Early Journal Content, this set of works",
+    r"^We encourage people to read and share the Early Journal Content",
+    r"^Read more about Early Journal Content at",
+    r"^JSTOR is a digital library of academic journals, books",
+    r"^---$",
+]]
+
+
+def strip_jstor_early(text: str) -> tuple[str, list[str]]:
+    """Remove the JSTOR Early Journal Content cover. Returns (new_text, removed_previews)."""
+    blocks = text.split("\n\n")
+    gate = next((i for i, b in enumerate(blocks[:10]) if EJC_GATE.search(b.strip())), None)
+    if gate is None:
+        return text, []
+    is_cover = lambda b: any(r.search(b.strip()) for r in EJC_COVER_RE)
+    lo = gate
+    while lo > 0 and is_cover(blocks[lo - 1]):
+        lo -= 1
+    hi = gate + 1
+    while hi < len(blocks) and is_cover(blocks[hi]):
+        hi += 1
+    removed = [b for b in blocks[lo:hi] if b.strip() and b.strip() != "---"]
+    new_text = "\n\n".join(blocks[:lo] + blocks[hi:])
     return new_text, [" ".join(b.split())[:90] for b in removed]
 
 
@@ -1522,6 +1562,10 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     text, n_gsa = GSA_STAMP_RE.subn("", text)
     n_watermark += n_gsa
 
+    # Oxford University Press per-page download stamp (self-gating).
+    text, n_oup = OUP_STAMP_RE.subn("", text)
+    n_watermark += n_oup
+
     # AAPG Datapages personalised stamp (self-gating, see the regex).
     text, n_aapg = AAPG_STAMP_RE.subn("", text)
     n_watermark += n_aapg
@@ -1542,6 +1586,8 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     text, hal_removed = strip_hal(text)
     # NMGS (nmgs.nmt.edu) guidebook download cover.
     text, nmgs_removed = strip_nmgs(text)
+    # JSTOR Early Journal Content cover.
+    text, ejc_removed = strip_jstor_early(text)
     # ETH Library E-Periodica (e-periodica.ch) terms-of-use cover.
     text, eper_removed = strip_eperiodica(text)
     # UMI / ProQuest microfilm dissertation cover prefix.
@@ -1585,7 +1631,7 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     # A removed cover or blank page keeps its page marker: the PDF still has the page.
     new_text = restore_dropped(original, new_text)
     return (new_text,
-            bhl_removed + tf_removed + rs_removed + gsa_removed + hal_removed + nmgs_removed + eper_removed + umi_removed + zora_removed
+            bhl_removed + tf_removed + rs_removed + gsa_removed + hal_removed + nmgs_removed + ejc_removed + eper_removed + umi_removed + zora_removed
             + ddd_removed + esch_removed + peabody_removed + sd_removed + amgh_removed
             + freelib_removed
             + ebsco_removed
