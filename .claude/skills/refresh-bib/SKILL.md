@@ -122,7 +122,8 @@ done
 [ -d pdf_images/{oldkey} ] && mv pdf_images/{oldkey} pdf_images/{newkey}   # gitignored
 [ -d .runtime/cache/vision/{oldkey} ] && \
   mv .runtime/cache/vision/{oldkey} .runtime/cache/vision/{newkey}    # gitignored, only if exists
-# Stored extractions (extractions/{oldkey}/), after the markdown has moved:
+# Stored extractions (extractions/{oldkey}/ and its supplements' extractions/{oldkey}-{name}/), after the
+# markdown and the supplements have moved. Also rewrites our notes in the text that name the old key:
 ./.runtime/venv/bin/python -c "from corpus import extract; extract.rename('{oldkey}', '{newkey}')"
 ```
 
