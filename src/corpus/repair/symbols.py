@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import re
 import re as _RE
+import unicodedata
 from collections import defaultdict
 
 from corpus.pdf.text import font_differences, open_pdf, page_font_bases
@@ -51,6 +52,11 @@ CONTEXT = 28
 # follows it, "skip" is a known non-text glyph (a publisher logo) that should
 # stay dropped.
 SYM, ACCENT, SKIP = "sym", "accent", "skip"
+# A printed asterisk: written "\\*", as marker writes one, attached to the word
+# the PDF attaches it to ("laminae*; (ii)", "; *rostrocaudally elongated").
+# Its own kind because matching drops "*" as markdown emphasis, so whether one
+# is already there has to be read from the markdown itself.
+STAR = "star"
 SUBST = "subst"  # an edit that replaces marker's hyphen with the glyph
 # Not restored over a hyphen: marker writes a bullet as the "- " of a markdown
 # list item (correct markdown), and an en dash set as a hyphen is cosmetic.
@@ -91,7 +97,11 @@ _add(["AdvP4C4E74"], "C21", SYM, "≥")
 _add(["AdvP4C4E74"], "C6", SYM, "±")
 _add(["AdvP4C4E74"], "C1", SYM, "·")
 _add(["AdvP4C4E74"], "C15", SYM, "•")
-_add(["AdvP4C4E74"], "C3", SKIP, "orcid-logo")
+# The codes of this font follow TeX's symbol layout, where 3 is the asterisk.
+# It was listed as an ORCID logo to skip until 2026-12-24, which left 55 papers
+# without the marks of their autapomorphies, estimated measurements and
+# footnotes; read off page crops of T&F, Royal Society and Nature papers.
+_add(["AdvP4C4E74"], "C3", STAR, "\\*")
 _add(["AdvPSSym"], "C211", SYM, "©")
 _add(["AdvT377"], "C223", SYM, "©")
 _add(["AdvPSSym"], "C176", SYM, "°")
@@ -108,6 +118,22 @@ _add(["AdvP4C4E74"], "C25", SYM, "≈")
 # ("7°C–9°C"). Both read off rendered page crops.
 _add(["AdvMacMthSyN"], "C0", SYM, "–")
 _add(["AdvMacMthSyN"], "C14", SYM, "°")
+# Beside numbers, mostly in tables; one crop of each read on 2026-12-26
+# (corpus.repair.number_signs places what the words around cannot).
+for _fam, _name, _value in (
+    ("PiOne", "p1", "−"), ("PiOne", "p2", "×"), ("PiOne", "p5", "±"), ("PiOne", "p8", "°"), ("PiOne", "p9", "′"),
+    ("PiOne", "p10", "″"), ("AdvTTab7e17fd", "C176", "°"), ("Advsymbol", "C176", "°"), ("YxttdrAdvPSSym", "C176", "°"),
+    ("MqddjxAdvPSSym", "C176", "°"), ("Universal-GreekwithMathPi", "H11006", "±"), ("Universal-GreekwithMathPi", "H11015", "≈"),
+    ("MathematicalPi-One", "H11006", "±"), ("MathematicalPi-One", "H9262", "μ"), ("MathematicalPi-One", "H9268", "σ"),
+    ("MathematicalPi-One", "H9251", "α"), ("MathematicalPi-One", "H9024", "Ω"), ("MathematicalPi-Three", "H11011", "~"),
+    ("MathematicalPi-Four", "H11550", "±"), ("MathematicalPi-Four", "H11549", "="), ("MathematicalPi-Four", "H9268", "σ"),
+    ("Universal-NewswithCommPi", "H11506", "±"), ("Universal-NewswithCommPi", "H11502", "−"),
+    ("Universal-NewswithCommPi", "H11503", "×"), ("Universal-NewswithCommPi", "H11501", "+"), ("EuropeanPi-Two", "L50512", "±"),
+    ("AdvPSX0068", "C228", "δ"), ("AdvP4C4E74", "C28", "≪"), ("AdvMathpi1", "H11084", "≥"), ("Symbol", "c179", "≥"),
+    ("wasy9", "permil", "‰"), ("AdvP644F", "C210", "®"),
+):
+    _add([_fam], _name, SYM, _value)
+_add(["Universal-NewswithCommPi"], "H23740", SKIP, "")          # a telephone
 # Left unmapped on purpose, each checked and still ambiguous on the page:
 #   MathematicalPi-Three H20862 — punctuation inside a URL, could be the solidus
 #   MathematicalPi-One   H9262  — sits beside an already-rendered en dash
@@ -124,7 +150,8 @@ SPACING = {
     "=": (" ", " "), "+": (" ", " "), "×": (" ", " "), "−": (" ", " "),
     "±": (" ", " "), "≤": (" ", ""), "≥": (" ", ""), "<": (" ", ""), ">": (" ", ""),
     "~": (" ", ""), "⟨": (" ", ""), "©": (" ", " "), "–": ("", ""),
-    "†": (" ", ""), "‡": (" ", ""), "•": (" ", " "),
+    "†": (" ", ""), "‡": (" ", ""), "•": (" ", " "), "σ": ("", ""), "‰": ("", ""), "®": ("", ""),
+    "δ": (" ", ""), "α": (" ", ""), "μ": (" ", ""), "≈": (" ", ""), "≪": (" ", " "),
 }
 
 COMBINING = {"acute": "́", "grave": "̀", "circumflex": "̂",
@@ -189,6 +216,112 @@ def occurrences(doc, pdf):
     return out
 
 
+def star_place(md: str, idx: list[int], pos: int, left: str, right: str) -> tuple[str, int]:
+    """("already", 0) when an asterisk stands at normalized position `pos`,
+    else ("insert", offset in md). The PDF's spacing says which word it goes
+    with: the one after it when a space comes before it and none after, else
+    the one before it."""
+    end = idx[pos] if pos < len(idx) else len(md)
+    if md[end:end + 1].isspace():                 # matched with a space between the anchors
+        nxt = pos + 1
+        end = idx[nxt] if nxt < len(idx) else len(md)
+    start = end
+    while start > 0 and (md[start - 1].isspace() or md[start - 1] in "*_\\∗⁎"):
+        start -= 1
+    gap = md[start:end]
+    if _has_star(md, start, end):
+        return "already", 0
+    if left[-1:].isspace() and not right[:1].isspace():
+        opening = re.search(r"[*_]+$", gap)       # before the emphasis the next word opens
+        return "insert", end - len(opening.group(0)) if opening and gap[:opening.start()][-1:].isspace() else end
+    closing = re.match(r"[*_]+", gap)             # after the emphasis the last word closes
+    return "insert", start + (len(closing.group(0)) if closing else 0)
+
+
+_UNPRINTED = re.compile(r"<!--.*?-->|</?[a-zA-Z][^<>\n]*>|\]\([^()\s]*\)", re.S)
+_PAGE = re.compile(r"<!-- page (\d+) -->")
+_SKIPPABLE = re.compile(r"(?:\]\([^()\s]*\)|</\w+>|[*_])+")
+
+
+def _alnum(text: str, start: int = 0, end: int | None = None) -> tuple[str, list[int]]:
+    """Letters and digits only, unaccented and lower case, with each one's
+    offset in `text`; tags and link targets are not text."""
+    end = len(text) if end is None else end
+    out, idx, at = [], [], start
+    for a, b in [m.span() for m in _UNPRINTED.finditer(text, start, end)] + [(end, end)]:
+        for i in range(at, a):
+            if text[i] in "¼½¾":                 # "=", "+" and the like in these fonts
+                continue
+            for c in unicodedata.normalize("NFKD", text[i]):
+                if c.isalnum():
+                    out.append(c.lower())
+                    idx.append(i)
+        at = b
+    return "".join(out), idx
+
+
+def _has_star(md: str, lo: int, hi: int) -> bool:
+    """Whether an asterisk is already printed in md[lo:hi], or stands bare in
+    the table cell there ("| 300* |": an odd number of unescaped ones, where
+    italics would come in pairs)."""
+    if re.search(r"\\\*|[∗⁎]", md[lo:hi]):
+        return True
+    line = md.rfind("\n", 0, lo) + 1
+    if "|" not in md[line:lo] and not re.search(r"<t[hd]", md[line:lo]):
+        return False
+    start = max(md.rfind("|", line, lo) + 1, md.rfind("<t", line, lo))
+    stop = re.compile(r"\||\n|</t[hd]>").search(md, lo)
+    cell = md[start:stop.start() if stop else len(md)]
+    return len(re.findall(r"(?<!\\)\*", cell)) % 2 == 1
+
+
+_QUOTES = str.maketrans("‘’‚‛“”„", "''''\"\"\"")
+
+
+def star_on_page(md: str, page: int, left: str, right: str) -> tuple[str, int] | None:
+    """Where an asterisk goes when the prose anchors fail: a table cell ("300 |
+    500"), a linked or superscripted neighbour. Compares letters and digits
+    only, on the asterisk's own page, and needs exactly one match there.
+    Returns what star_place does, or None."""
+    marks = [(int(m.group(1)), m.end()) for m in _PAGE.finditer(md)]
+    start = next((e for n, e in marks if n == page), None)
+    if start is None:
+        return None
+    end = next((e for n, e in marks if e > start), len(md))
+    body, idx = _alnum(md, start, end)
+    lft, rgt = _alnum(left)[0], _alnum(right)[0]
+    for lw, rw in ((24, 16), (24, 8), (16, 12), (16, 6), (12, 8), (12, 4), (8, 8), (6, 14)):
+        a, b = lft[-lw:], rgt[:rw]
+        if len(a) + len(b) < 12 or len(a) < 4 or len(b) < 3:
+            continue
+        at = body.find(a + b)
+        if at < 0:
+            continue
+        if body.find(a + b, at + 1) >= 0:
+            return None                          # a shorter anchor cannot be more distinct
+        lo, hi = idx[at + len(a) - 1] + 1, idx[at + len(a)]
+        if _has_star(md, lo, hi):
+            return "already", 0
+        # A footnote's own mark is set apart from the text on both sides.
+        apart = left[-1:].isspace() and left.rstrip()[-1:] in ".;:" and "|" not in md[lo:hi]
+        if left[-1:].isspace() and (apart or not right[:1].isspace()):
+            opening = right.strip()[:3].translate(_QUOTES)
+            while hi > lo and not md[hi - 1].isspace() and (
+                    md[hi - 1] in "*_([" or md[hi - 1].translate(_QUOTES) in opening):
+                hi -= 1
+            return "insert", hi
+        tail = re.search(r"[^\w\s\x00-\x1f]*$", left.rstrip()).group(0)
+        for c in tail:                           # past the punctuation printed before it
+            skip = _SKIPPABLE.match(md, lo, hi)
+            at_c = re.compile(r"[ \\]*" + re.escape(c.translate(_QUOTES))).match(
+                md[:hi].translate(_QUOTES), skip.end() if skip else lo)
+            if at_c:
+                lo = at_c.end()
+        skip = _SKIPPABLE.match(md, lo, hi)
+        return "insert", skip.end() if skip else lo
+    return None
+
+
 def new_result(key: str) -> dict:
     return {"key": key, "applied": 0, "skipped": 0, "unmatched": 0, "already": 0,
             "unknown": defaultdict(int), "unknown_ctx": {}}
@@ -219,7 +352,11 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
     occ = occurrences(doc, doc.path)
     if not occ:
         return md, res
-    norm_md, idx_md = normalize(md)
+    norm_plain, idx_plain = normalize(md)
+    # For asterisks, also without backslashes: "laminae\\*;" then still meets the
+    # anchors "laminae" and ";", so a second run finds the mark it put there.
+    keep = [i for i, c in enumerate(norm_plain) if c != "\\"]
+    norm_star, idx_star = "".join(norm_plain[i] for i in keep), [idx_plain[i] for i in keep]
     edits = []
     for o in occ:
         entry = GLYPHS.get((o["family"], o["name"])) if o["name"] else None
@@ -230,6 +367,7 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
                 f"{key} p{o['page']}: …{o['left'][-42:]} <?> {o['right'][:42]}…")
             continue
         kind, value = entry
+        norm_md, idx_md = (norm_star, idx_star) if kind == STAR else (norm_plain, idx_plain)
         if kind == SKIP:
             res["skipped"] += 1
             continue
@@ -271,7 +409,7 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
                     done = _RE.escape(pre) + _RE.escape(c + suf[1:]) if c else None
                 else:
                     done = _RE.escape(pre) + r"\s*" + _RE.escape(value) + r"\s*" + _RE.escape(suf)
-                if done and _RE.search(done, norm_md):
+                if done and kind != STAR and _RE.search(done, norm_md):
                     already = True
                     break
                 for needle, off in ((pre + suf, len(pre)), (pre + " " + suf, len(pre))):
@@ -283,6 +421,17 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
                     break
             if pos_norm is not None or already:
                 break
+        if kind == STAR:
+            placed = (star_place(md, idx_md, pos_norm, o["left"], o["right"]) if pos_norm is not None
+                      else star_on_page(md, o["page"], o["left"], o["right"]))
+            state, at = placed or ("unmatched", 0)
+            if state == "unmatched":
+                res["unmatched"] += 1
+            elif state == "already":
+                res["already"] += 1
+            else:
+                edits.append((at, STAR, value, o))
+            continue
         if already:
             res["already"] += 1
             continue
@@ -321,6 +470,13 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
             new = new[:pos] + value + new[pos + 1:]
             res["applied"] += 1
             continue
+        if kind == STAR:
+            if verbose:
+                ctx = re.sub(r"\s+", " ", new[max(0, pos - 32):pos])
+                print(f"    {key} p{o['page']} -> '*': …{ctx}<*>{new[pos:pos + 24]!r}…")
+            new = new[:pos] + value + new[pos:]
+            res["applied"] += 1
+            continue
         if kind == ACCENT:
             if pos >= len(new):
                 res["unmatched"] += 1
@@ -340,6 +496,11 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
             if trail:
                 while end < len(new) and new[end] == " ":
                     end += 1
+            beside = re.sub(r"[\s*_]|<[^<>]*>", "", new[max(0, start - 12):start])[-1:], \
+                re.sub(r"[\s*_]|<[^<>]*>|^[^<>]*>", "", new[end:end + 12])[:1]
+            if value in beside:                      # there already, on the other side of a space or of markup
+                res["already"] += 1
+                continue
             if verbose:
                 ctx = re.sub(r"\s+", " ", new[max(0, start - 32):start])
                 print(f"    {key} p{o['page']} -> {value!r}: …{ctx}<{value}>…")

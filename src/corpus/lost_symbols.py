@@ -25,14 +25,14 @@ _RIGHT = re.compile(rf"(?P<num>{NUMBER}){CODE}(?! ?\d)")
 _HYPHEN = re.compile(r"\d ?\x02|\x02 ?\d")
 _MARKUP = re.compile(r"<!--.*?-->|</?[a-zA-Z][^<>\n]*>|\]\([^()\s]*\)|[*_\\\[]", re.S)
 # what a lost sign could have been, whichever way a conversion writes it
-_SIGN = r"[^\w\s.,;:()\]|'\"“”‘’/]"
+_SIGN = r"(?:[^\w\s.,;:()\]|'\"“”‘’/]|[αβγδλμµρσφχΩ])"
 _PAGE = re.compile(r"<!-- page (\d+) -->")
 
 
 def pages_of(markdown: str) -> dict[int, str]:
     """{page: text without markup}; a cell break stays a "|"."""
     parts = _PAGE.split(markdown)
-    text = lambda t: re.sub(r"[ \t]+", " ", html.unescape(_MARKUP.sub("", re.sub(r"</t[dh]>|<br ?/?>", " | ", t))))  # noqa: E731
+    text = lambda t: re.sub(r"[ \t]+", " ", html.unescape(_MARKUP.sub("", re.sub(r"</t[dh]>|<br ?/?>", " | ", t.replace("\\*", "∗")))))  # noqa: E731
     return {int(n): text(body) for n, body in zip(parts[1::2], parts[2::2])}
 
 

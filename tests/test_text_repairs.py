@@ -244,3 +244,61 @@ def test_a_dash_the_font_sets_as_its_own_word_is_restored_once_per_occurrence():
     assert new.count("Galula Formation – Nsungwe") == 2          # as often as the PDF has it
     assert "sample e of" in new                                   # an "e" the dash font did not draw is left
     assert res["applied"] == 3
+
+
+def test_symbols_restore_a_dropped_asterisk_once_and_on_the_right_word(monkeypatch):
+    """AdvP4C4E74 C3 is the asterisk that marks an autapomorphy."""
+    from corpus.repair import symbols as tool
+
+    def occ(left, right):
+        return {"page": 1, "font": "AdvP4C4E74", "family": "AdvP4C4E74", "code": 1, "name": "C3",
+                "left": left, "right": right}
+    monkeypatch.setattr(tool, "occurrences", lambda doc, path: [
+        occ("resulting from the expansion of spinodiapophyseal laminae", "; (ii) femoral shaft with subcircular cross-section\x01; an"),
+        occ("laminae\x01; (ii) femoral shaft with subcircular cross-section", "; and (iii) femur distally bevelled"),
+        occ("nearly contacting the postorbital; ", "rostrocaudally elongated frontals"),
+        occ("Diplodocus carnegii [30] Diplodocus longus", " [31] Diplodocus hallorum [32]")])
+
+    class Doc:
+        path = None
+    md = ("resulting from the expansion of spinodiapophyseal laminae; (ii) femoral shaft with subcircular "
+          "cross-section; and (iii) femur distally bevelled\n\n"
+          "nearly contacting the postorbital; rostrocaudally elongated frontals\n\n"
+          "*Diplodocus carnegii* [30] *Diplodocus longus* [31] *Diplodocus hallorum* [32]\n")
+    new, res = tool.repair(Doc(), md, "k")
+    assert res["applied"] == 4
+    assert "laminae\\*; (ii)" in new and "cross-section\\*; and (iii)" in new
+    assert "postorbital; \\*rostrocaudally" in new
+    assert "*Diplodocus longus*\\* [31]" in new
+    again, res = tool.repair(Doc(), new, "k")
+    assert again == new and res["already"] == 4 and res["applied"] == 0
+
+
+def test_symbols_restore_an_asterisk_in_a_table_cell(monkeypatch):
+    """An asterisk on a measurement means it is estimated; cell bars keep the
+    prose anchors from meeting, so cells are matched on letters and digits."""
+    from corpus.repair import symbols as tool
+
+    def occ(left, right, page=2):
+        return {"page": page, "font": "AdvP4C4E74", "family": "AdvP4C4E74", "code": 1, "name": "C3",
+                "left": left, "right": right}
+    monkeypatch.setattr(tool, "occurrences", lambda doc, path: [
+        occ("Tibia (R) Proximodistal length 740", " Proximal breadth 240\x01 Distal"),
+        occ("Proximodistal length 740\x01 Proximal breadth 240", " Distal breadth 190"),
+        occ("Maximum carapace length (mm) 300", " 500 340 260"),
+        occ("autapomorphies (marked with ‘", "’): anterior and middle caudal")])
+
+    class Doc:
+        path = None
+    md = ("<!-- page 1 -->\n\n| Proximodistal length | 740 |\n| Proximal breadth | 240 |\n\n"
+          "<!-- page 2 -->\n\n| Tibia (R) | |\n| Proximodistal length | 740 |\n| Proximal breadth | 240 |\n"
+          "| Distal breadth | 190 |\n\n| Maximum carapace length (mm) | 300* | 500 | 340 | 260 |\n\n"
+          "autapomorphies (marked with ''): anterior and middle caudal centra\n")
+    new, res = tool.repair(Doc(), md, "k")
+    page1, page2 = new.split("<!-- page 2 -->")
+    assert "\\*" not in page1
+    assert "| 740\\* |" in page2 and "| 240\\* |" in page2 and "| 190 |" in page2
+    assert "| 300* | 500 |" in page2                  # already there, unescaped
+    assert "marked with '\\*')" in page2
+    assert res["applied"] == 3 and res["already"] == 1
+    assert tool.repair(Doc(), new, "k")[0] == new
