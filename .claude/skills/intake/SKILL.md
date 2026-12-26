@@ -322,7 +322,8 @@ since a repair changes the source text:
   is right, `--accept N`; if one cell is wrong, correct it in the cached read
   (`.runtime/cache/vision/KEY/table-pages/`) and `--accept N`. If it cannot be
   made right, leave it: the manifest keeps the page in
-  `conversion.table_pages_unresolved`, `corpus extract run` names those pages
+  `conversion.table_pages_unresolved`, `corpus extract run` (which refuses a
+  paper whose damaged pages nobody has tried to repair) names those pages
   in every result for the paper, and you list them, with the judge's reason,
   in the commit message and the final summary.
 - A translated paper is judged in its original; repair before translating.
