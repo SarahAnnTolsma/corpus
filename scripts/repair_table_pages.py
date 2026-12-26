@@ -143,7 +143,7 @@ def main() -> int:
     if not pages:
         print(f"{key}: no page to repair")
         return 0
-    prompt, prompt_id = select_prompt(entries, supplement[0] if supplement else key, CONTEXT)
+    prompt, prompt_id = select_prompt(CONTEXT)
     prompt_id += "+tables-v1"
     cache_dir = VISION_CACHE / key / "table-pages"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -227,7 +227,7 @@ def main() -> int:
         text = text[:a] + "\n\n" + reads[page]["markdown"].strip() + "\n\n" + text[b:]
     atomic_write_text(path, text)
     note = "" if not write else (f"pages {', '.join(map(str, write))} replaced by vision reads (claude-vision, {date.today().isoformat()}): "
-            "tables wrongly converted by marker")
+            + ("tables printed sideways, read again upright" if all(turns[n] for n in write) else "tables wrongly converted by marker"))
 
     def record(m: dict) -> None:
         conv = (m[supplement[0]].setdefault("supplementary", {}).setdefault(supplement[1], {}) if supplement
