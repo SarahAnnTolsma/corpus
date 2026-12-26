@@ -339,6 +339,13 @@ def test_ligatures_names_protect(lig):
     assert L.fix("including Fona herzogae and others", lex)[1] == 0
 
 
+def test_ligatures_leave_the_epithet_afer(lig):
+    L, lex = lig
+    names = "*Spicomellus afer* and *S. afer* or Spicomellus afer from Morocco; *Afer* (Latin)"
+    assert L.fix(names, lex) == (names, 0)
+    assert L.fix("shortly afer the Cretaceous afer all", lex)[0] == "shortly after the Cretaceous after all"
+
+
 # ---- discovery and fetchers ----------------------------------------------
 
 def test_discover_lists_fetched_but_unconverted(tmp_path, monkeypatch):

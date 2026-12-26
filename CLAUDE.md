@@ -128,6 +128,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus clean ligatures` | `clean_ligatures.py` | Restore f-/Th-ligatures the text layer dropped (`diferent`, `Te`); word frequencies from the corpus once it has 500 clean papers, from `wordfreq` before that |
 | | `clean_gutter_tables.py`, `repair_gutter_numbers.py` | Accepted-manuscript line-number gutters |
 | | `clean_padded_tables.py` | Whitespace-padded table cells |
+| `corpus qc ligatures` | `qc_ligatures.py` | Letters lost with a ligature where a real word or a name is left (`fat` for flat, `Teropoda`), by glyph width in the PDF; `--list`, then `--apply` the reviewed list |
 | `corpus qc scan` | `qc_scan.py` | PUA garbage, CJK, image-only stubs; `--apply` flags vision OCR |
 | `corpus qc languages` | `qc_languages.py` | Non-English bodies (`TRANSLATION_AUDIT.md`) |
 | `corpus qc spillover` | `qc_spillover.py` | Markdown holding a neighbouring article |
