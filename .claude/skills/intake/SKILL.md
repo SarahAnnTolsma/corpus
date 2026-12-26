@@ -223,6 +223,14 @@ After marker (Path A/D) finishes:
 - `0` KB or `<200 B/page` over `>10` pages → `image_only` flag (image-only scan; set `vision_ocr_needed=True`).
 - `<1000 B/page` with T&F cover-stub markers in the first 6 KB ("This article was downloaded by", "Informa Ltd", "Mortimer Street", "PLEASE SCROLL DOWN FOR ARTICLE") → `tf_cover_stub` flag.
 - `<1000 B/page` but no T&F markers → `likely_stub` flag (eyeball the body before declaring ok). A genuinely short early-1900s paper (4 pages at about 1,000 B/page) reads like real text.
+- any unreadable character (`�`) outside links → `unreadable` flag: a symbol the page prints and the text layer could not name, often the asterisk that marks an autapomorphy. One is enough. Restore them before the paper is read:
+
+  ```bash
+  ./.runtime/venv/bin/corpus repair unreadable --key KEY     # groups the glyphs, draws one of each
+  # look at .runtime/unreadable/KEY.png, fill in .runtime/unreadable/KEY.json
+  ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json           # dry run
+  ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json --apply
+  ```
 - Otherwise → `ok`.
 
 The script exits non-zero (1) if any flagged rows; useful for scripted gates. For `image_only` / `tf_cover_stub` keys, set `vision_ocr_needed=True` (re-run `intake_acquire.py --vision-ocr`, or `qc_scan.py --apply` for the keys it flags) and rerun via §7.

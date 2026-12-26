@@ -16,6 +16,10 @@ Triage rules (from docs/notes/conversion.md, "Stub markdown"):
     T&F-stub markers ("PLEASE SCROLL DOWN FOR ARTICLE", "Informa Ltd",
     "Mortimer Street") and reports any hits.
   - >=1000 B/page → looks healthy, no flag.
+  - any unreadable character (U+FFFD, �) outside links and e-mail addresses →
+    `unreadable`: a symbol the page prints and the text layer could not name,
+    often the asterisk that marks an autapomorphy. One is enough.
+    Restore them with `corpus repair unreadable --key KEY`.
 
 Examples:
 
@@ -29,6 +33,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, asdict
+from corpus import unreadable
 from corpus.config import MD_DIR
 from corpus.manifest import load as manifest_load
 from corpus.keys import read_keys_file
@@ -50,7 +55,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable"
     note: str
 
 
@@ -101,6 +106,18 @@ def dropped_pages(key: str, *, layer_min: int = 1500, share: float = 0.10) -> li
         doc.close()
 
 
+def unreadable_note(text: str, *, shown: int = 3) -> str:
+    """How many unreadable characters the text has, on which pages, and the
+    first few in context; "" for none."""
+    runs = unreadable.in_text(text)
+    if not runs:
+        return ""
+    pages = list(dict.fromkeys(unreadable.page_at(text, r.start()) for r in runs))
+    where = ", ".join(str(p) for p in pages[:12] if p) + (" ..." if len(pages) > 12 else "")
+    examples = " | ".join(unreadable.around(text, *r.span()) for r in runs[:shown])
+    return f"{len(runs)} unreadable character(s) (�)" + (f" on p. {where}" if where else "") + f": {examples}"
+
+
 def qc_one(key: str, manifest: dict) -> QcRow:
     entry = manifest.get(key, {}) or {}
     conv = entry.get("conversion") or {}
@@ -143,6 +160,11 @@ def qc_one(key: str, manifest: dict) -> QcRow:
             notes.append(f"{len(lost)} page(s) with text in the PDF and almost none in the markdown: "
                          + ", ".join(map(str, lost[:20])) + " — vision OCR the paper (or those pages)")
 
+    if md.exists() and (note := unreadable_note(md.read_text(encoding="utf-8", errors="replace"))):
+        notes.append(note)
+        if flag == "ok":
+            flag = "unreadable"
+
     return QcRow(
         key=key, pages=pages, md_kb=sz / 1024.0, bpp=bpp,
         tool=tool, flag=flag, note="; ".join(notes),
@@ -164,6 +186,8 @@ def print_table(rows: list[QcRow]) -> int:
         print("  for image_only / tf_cover_stub: rerun via /intake §7")
         print("  (set conversion.vision_ocr_needed=True; run convert_vision.py)")
         print("  or pass `--vision-ocr REASON` to scripts/intake_acquire.py upfront")
+        if any("unreadable character" in r.note for r in rows):
+            print("  for unreadable characters: corpus repair unreadable --key KEY")
     return nonok
 
 

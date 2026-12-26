@@ -182,6 +182,7 @@ for its options. Each command is a script in `scripts/`, and
 | `corpus repair page-markers` | add page markers to a conversion that has none |
 | `corpus repair table-pages` | replace pages whose tables are wrongly converted with a vision read |
 | `corpus repair tables-batch` | judge every table of a list of papers and repair the damaged pages, within a budget |
+| `corpus repair unreadable` | restore symbols the text layer could not name (�): asterisks of a diagnosis, °, accents |
 
 ### Clean the Markdown
 
