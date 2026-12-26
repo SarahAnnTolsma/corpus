@@ -519,6 +519,22 @@ def _repair_fragment(toks: list[str], i: int, lex: WordFreqLexicon):
     return inner if inner != toks[i] else None
 
 
+LATIN_GENUS = re.compile(r"[A-Z][a-z]+(?:(?<!o)us|um|is|ops|ys)")
+
+
+def _names_a_species(toks: list[str], i: int, prev: str, nxt: str) -> bool:
+    """Is this "afer" the Latin epithet (Spicomellus afer, S. afer), not a
+    broken "after"? It is when it ends an italic run or follows a genus or a
+    genus initial. A break left alone is found by corpus qc ligatures; a
+    species renamed "after" is not."""
+    if nxt.startswith("*"):
+        return True
+    genus = toks[i - 2] if i >= 2 else ""
+    if re.fullmatch(r"[A-Z]", genus):
+        return bool(re.fullmatch(r"\.\*? \*?", prev))
+    return bool(re.fullmatch(r"\*? \*?", prev) and LATIN_GENUS.fullmatch(genus))
+
+
 def fix(text: str, df, log: dict | None = None):
     wf_mode = isinstance(df, WordFreqLexicon)
     if wf_mode:
@@ -557,6 +573,8 @@ def fix(text: str, df, log: dict | None = None):
                     log[(t, rep)] = log.get((t, rep), 0) + 1
                 toks[i] = rep
                 n_fix += 1
+            continue
+        if t in ("afer", "Afer") and _names_a_species(toks, i, prev, nxt):
             continue
         # After an initial ("E. Markgraf", "J. Eifel") the next word is a
         # surname in a reference list, not a sentence start.

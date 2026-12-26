@@ -507,6 +507,22 @@ from the `wordfreq` package before that (`--lexicon` picks one). Read the
 dry-run list: a name or a foreign word "repaired" into English is the failure
 to look for.
 
+Then look for the losses that leave a real word or a name, which that repair
+cannot see (`fat` for flat, `infection` for inflection, `Teropoda`,
+`Hofmann`). This one measures the glyphs in the PDF, so run it on every batch,
+whether or not the tell shows:
+
+```bash
+./.runtime/venv/bin/corpus qc ligatures --keys-file /tmp/intake_keys.txt --list /tmp/lost_letters.tsv
+# read the rows; look at the page for "?" and doubtful ones, and fill in or delete them
+./.runtime/venv/bin/corpus qc ligatures --apply /tmp/lost_letters.tsv
+```
+
+A word the PDF prints both ways ("Tree analysis", and "Tree vertebrae" for
+Three) is listed as a comment: correct those places by hand. Do this before
+the paper is indexed or read, since a later correction makes its extractions
+stale.
+
 Then index, and check the counts:
 
 ```bash

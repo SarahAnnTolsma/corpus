@@ -211,6 +211,7 @@ for its options. Each command is a script in `scripts/`, and
 | `corpus qc garbage` | score markdown for ASCII-looking OCR garbage (Ankylo8aurus, Ornlthlschia) |
 | `corpus qc gutter` | marker conversions of line-numbered manuscripts that lost lines |
 | `corpus qc languages` | find papers whose text is not in English (writes TRANSLATION_AUDIT.md) |
+| `corpus qc ligatures` | letters lost with a ligature, by the width of its glyph ("fat" for flat, "Te" for The) |
 | `corpus qc quotes` | check quotations in a findings write-up against the markdown they cite |
 | `corpus qc scan` | flag conversions that need vision OCR: private-use garbage, CJK text, image-only stubs |
 | `corpus qc specimen-ids` | read accession numbers inked on specimens in figure photos (vision) |
