@@ -498,6 +498,24 @@ conversion notes, "Elsevier font AdvPS44A44B" and "PDF libraries".
 each repair also runs on its own as
 `corpus repair dash|symbols|symbol_letters|accents|diaeresis|ref_links|fused_calls`.
 
+**Then check the symbol fonts (required, free, no model).** The repair knows
+only the font characters in its table; a new font passes it silently ("69.1
++/20.3 Ma" for 69.1 +/− 0.3 Ma). This compares what each symbol font draws
+with the character its text layer gives:
+
+```bash
+./.runtime/venv/bin/corpus qc font-glyphs --keys-file /tmp/intake_keys.txt --crops /tmp/glyphs
+```
+
+It exits 1 while any pair is SUSPECT. Look at each crop, then settle the pair
+in `src/corpus/repair/symbol_letters.py`: add it to `TABLE` with the symbol
+the page prints (and run `repair all` again), or to `REVIEWED` when the
+character is right as it is. The shape alone does not settle a reading: a
+minus, a range dash and a hyphen are one drawing, and ∂ was once nearest to δ.
+Suspects that are only a publisher's logo or a map marker go to `REVIEWED`.
+A conversion read wholly by vision does not need this. Do not index or
+commit a paper while a suspect that touches a number is unsettled.
+
 Marker also files a paragraph that crosses a page break under the page it
 ends on. Split those at the printed break (marker keys only):
 
