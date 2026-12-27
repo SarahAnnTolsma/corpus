@@ -109,6 +109,10 @@ def main() -> int:
                          "text reads. Its statements are stored apart (result.json \"image_only_reads\"), never among the "
                          "extraction's statements; a quote it gives is checked against those pages' converted text only")
     ap.add_argument("--again", action="store_true", help="make a new extraction even if a current one exists")
+    ap.add_argument("--ignore-damaged-tables", action="store_true",
+                    help="read a paper although some of its tables are known to be wrongly converted and not repaired. "
+                         "Without it such a paper is refused, with its pages and the repair command. Pass it only when "
+                         "the user has said to, and only for the papers they said it of")
     ap.add_argument("--workers", type=int, default=2, help="papers read at a time with --keys-file")
     ap.add_argument("--model", help="override the depth's model (tests; recorded as depth custom)")
     ap.add_argument("--effort", help="override the depth's effort (tests; recorded as depth custom)")
@@ -141,7 +145,8 @@ def main() -> int:
         try:
             return extract.run(key, question, subject, context, pages=pages, image_only=args.image_only, depth=args.depth,
                                again=args.again, demote=args.demote, no_context=args.no_context,
-                               model=args.model, effort=args.effort, supplied=supplied, trial=args.trial)
+                               model=args.model, effort=args.effort, supplied=supplied, trial=args.trial,
+                               ignore_damaged_tables=args.ignore_damaged_tables)
         except reader.UsageLimit as limit:
             stop.append(key)
             return {"key": key, "error": str(limit), "usage_limit": True}

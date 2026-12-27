@@ -210,6 +210,7 @@ for its options. Each command is a script in `scripts/`, and
 | Command | What it does |
 |---|---|
 | `corpus qc control-glyphs` | find what glyph a broken font's control codes draw (for repair control_glyphs) |
+| `corpus qc font-glyphs` | symbol-font characters whose drawn shape is not the character the text layer gives ("2" drawn as a minus) |
 | `corpus qc garbage` | score markdown for ASCII-looking OCR garbage (Ankylo8aurus, Ornlthlschia) |
 | `corpus qc gutter` | marker conversions of line-numbered manuscripts that lost lines |
 | `corpus qc languages` | find papers whose text is not in English (writes TRANSLATION_AUDIT.md) |

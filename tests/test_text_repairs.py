@@ -302,3 +302,14 @@ def test_symbols_restore_an_asterisk_in_a_table_cell(monkeypatch):
     assert "marked with '\\*')" in page2
     assert res["applied"] == 3 and res["already"] == 1
     assert tool.repair(Doc(), new, "k")[0] == new
+
+
+def test_symbol_letters_minus_range_dash_and_hyphen():
+    from corpus.repair.symbol_letters import dash_in_context as read
+    line = lambda s, sizes=None: [(c, "", (sizes or {}).get(i, 10.0)) for i, c in enumerate(s)]
+    assert read(line("t = 29.541"), 4) == "−"
+    assert read(line("3502400 m"), 3) == "–"
+    assert read(line("Pereda2Suberbiola"), 6) == "-"
+    assert read(line("yr21"), 2) == "−"
+    assert read(line("7A2G)"), 2) == "–"
+    assert read(line("1026", {2: 7.0, 3: 7.0}), 2) == "−"      # 10 to the minus 6: the 6 is smaller
