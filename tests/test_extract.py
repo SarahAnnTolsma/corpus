@@ -722,6 +722,24 @@ def test_an_extraction_names_the_papers_unresolved_table_pages(root, reads):
     assert "PDF pages 2 of this paper" in (root / "extractions" / "smith2001a" / "index.md").read_text(encoding="utf-8")
 
 
+def test_damaged_table_pages_not_yet_repaired_are_named_too(root, reads):
+    from corpus import extract
+    (root / "manifest.json").write_text(json.dumps({"smith2001a": {"conversion": {
+        "table_pages_unresolved": [1], "table_check": {"damaged_table_pages": [1, 2]}}}}), encoding="utf-8")
+    assert extract.unresolved_table_pages("smith2001a") == [1, 2]
+    with pytest.raises(extract.Problem, match="table errors on PDF page 2 .*--ignore-damaged-tables"):
+        extract.run("smith2001a", QUESTION, SUBJECT, [])
+    assert not list((root / "extractions").glob("smith2001a/*/request.json"))      # refused before anything is stored
+    assert not (root / "extractions" / "latest.json").exists()
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], ignore_damaged_tables=True)
+    folder = extract.folder_of("smith2001a", out["id"])
+    assert json.loads((folder / "request.json").read_text(encoding="utf-8"))["damaged_tables_ignored"] == [2]
+    assert extract.run("smith2001a", QUESTION, SUBJECT, [])["id"] == out["id"]     # a stored one needs no flag
+    shown = extract.describe(folder, statements=True)
+    assert shown["table_pages_unresolved"] == [1, 2]
+    assert shown["table_pages_repair_with"] == "corpus repair table-pages --key smith2001a --pages 2"
+
+
 def test_a_title_under_another_author_and_year_is_not_accepted_and_stubs_match_by_their_citation():
     from corpus import cite_match
     title = "Magnetic polarity zonation and biostratigraphy of Late Cretaceous and Paleocene continental deposits"

@@ -39,6 +39,14 @@ import sys
 from corpus.config import DB
 from corpus.keys import key_arg
 
+def table_notes(key: str) -> list[str]:
+    """What a reader of the whole text should know about its tables."""
+    from corpus import extract
+    pages, command = extract.unresolved_table_pages(key), extract.table_repair_command(key)
+    return ([f"# tables wrongly converted on PDF pages {', '.join(map(str, pages))}: check them against the page image"]
+            if pages else []) + ([f"# to repair (about $0.05 a page): {command}"] if command else [])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("query", nargs="?", help="FTS5 query string")
@@ -143,6 +151,8 @@ def main() -> int:
             print(f"# genera: {row[5]}")
         if row[7]:
             print(f"# clades: {row[7]}")
+        for note in table_notes(row[0]):
+            print(note)
         print()
         print(body)
         return 0

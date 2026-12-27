@@ -211,14 +211,31 @@ def paper_files(key: str) -> list[dict]:
     return files
 
 
+def _conversion(key: str) -> dict:
+    return ((read_json(MANIFEST, None) or {}).get(key) or {}).get("conversion") or {}
+
+
 def unresolved_table_pages(key: str) -> list[int]:
-    """PDF pages of the paper whose tables are known to be wrongly converted
-    and could not be repaired (the manifest's
-    conversion.table_pages_unresolved, set by `corpus repair table-pages`).
-    A statement quoted from a table on such a page checks verbatim against
-    text that may not be what the page prints."""
-    entry = (read_json(MANIFEST, None) or {}).get(key) or {}
-    return sorted((entry.get("conversion") or {}).get("table_pages_unresolved") or [])
+    """PDF pages of the paper whose tables are known to be wrongly converted:
+    those a repair could not make right (the manifest's
+    conversion.table_pages_unresolved, set by `corpus repair table-pages`)
+    and those a table check found and nobody has repaired yet
+    (damaged_table_pages). A statement quoted from a table on such a page
+    checks verbatim against text that may not be what the page prints."""
+    return sorted(set(_conversion(key).get("table_pages_unresolved") or []) | set(damaged_table_pages(key)))
+
+
+def damaged_table_pages(key: str) -> list[int]:
+    """The pages of unresolved_table_pages no repair has been tried on
+    (conversion.table_check.damaged_table_pages, set by `corpus qc tables`)."""
+    conversion = _conversion(key)
+    return sorted(set((conversion.get("table_check") or {}).get("damaged_table_pages") or [])
+                  - set(conversion.get("table_pages_unresolved") or []))
+
+
+def table_repair_command(key: str) -> str | None:
+    pages = ",".join(map(str, damaged_table_pages(key)))
+    return f"corpus repair table-pages --key {key} --pages {pages}" if pages else None
 
 
 def chapters_of(key: str) -> list[dict]:
@@ -805,7 +822,8 @@ def depth_of(folder: Path) -> str:
 def run(key: str, question: dict, subject: dict, context: list[str], *, pages: list[int] | None = None,
         depth: str = "full", reads: int | None = None, again: bool = False, demote: bool = False,
         no_context: bool = False, model: str | None = None, effort: str | None = None,
-        supplied: dict | None = None, image_only: bool = False, trial: str | None = None) -> dict:
+        supplied: dict | None = None, image_only: bool = False, trial: str | None = None,
+        ignore_damaged_tables: bool = False) -> dict:
     """Run (or find, or finish) the extraction for one request.
 
     A request at a depth is answered, with no call, by the paper's current
@@ -821,6 +839,10 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
     for a subject that has one is refused unless `no_context`, and then
     leaves the recorded context alone: its extraction is a one-off, stale
     against that context from the start.
+
+    A new read of a paper with damaged tables nobody has repaired
+    (damaged_table_pages) is refused unless `ignore_damaged_tables`, which
+    is recorded in the request. A stored extraction is still returned.
 
     With `pages`, one more read with those PDF pages attached as images adds
     its from-image statements to the text extraction. That read is given the
@@ -874,9 +896,6 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
         known["subjects"][slot] = ident["subject_sha256"]
         if context:
             known["contexts"][slot] = ident["context_sha256"]
-        if not trial:                            # a trial records nothing as the latest
-            store(DIR / "latest.json", known)
-
         def answers(candidate: Path) -> bool:
             """Was this extraction made at a depth that satisfies the request?"""
             made = (read_json(candidate / "request.json").get("settings") or {})
@@ -902,6 +921,17 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             if state["status"] == "incomplete" and same_text and depth_of(candidate) == settings["depth"]:
                 folder = candidate
                 break
+        damaged = damaged_table_pages(key)
+        if damaged and not ignore_damaged_tables and not image_only and (
+                folder is None or state["status"] == "incomplete"):
+            raise Problem(
+                f"{key} contains table errors on PDF page{'s' if len(damaged) > 1 else ''} "
+                f"{', '.join(map(str, damaged))} that nobody has repaired, so it was not read. Ask the user which to do; "
+                f"do not choose for them. (1) Repair first, about $0.05 a page, about ${max(0.05, 0.05 * len(damaged)):.2f} "
+                f"here: {table_repair_command(key)} (dry run; add --apply to write). (2) Read it as it is: run this again "
+                "for this paper alone with --ignore-damaged-tables. A repair made later makes the read stale.")
+        if not trial:                            # a trial records nothing as the latest, nor does a refused run
+            store(DIR / "latest.json", known)
         if folder is None:
             state = None
             if depth == "tail" and not custom and not demote and not trial:
@@ -916,7 +946,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
                 "question": {k: v for k, v in question.items() if k != "prompt"},
                 "prompt": prompt, "prompt_template": question["prompt"],
                 "subject": subject, "context": context, "files": files,
-                "supplied": supplied or {}, "settings": settings})
+                "supplied": supplied or {}, "settings": settings,
+                **({"damaged_tables_ignored": damaged} if damaged and not image_only else {})})
             write_index(key)
 
     parts = paper_parts(key, question)
@@ -1312,6 +1343,8 @@ def describe(folder: Path, *, known: dict | None = None, subject: dict | None = 
     now_unresolved = unresolved_table_pages(ident["key"])
     if now_unresolved:
         out["table_pages_unresolved_now"] = now_unresolved
+        if table_repair_command(ident["key"]):
+            out["table_pages_repair_with"] = table_repair_command(ident["key"])
     if state["status"] == "stale":
         out.update(still_verbatim(folder))
     if state["status"] == "current":
