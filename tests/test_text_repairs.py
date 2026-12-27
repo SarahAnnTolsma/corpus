@@ -244,3 +244,14 @@ def test_a_dash_the_font_sets_as_its_own_word_is_restored_once_per_occurrence():
     assert new.count("Galula Formation – Nsungwe") == 2          # as often as the PDF has it
     assert "sample e of" in new                                   # an "e" the dash font did not draw is left
     assert res["applied"] == 3
+
+
+def test_symbol_letters_minus_range_dash_and_hyphen():
+    from corpus.repair.symbol_letters import dash_in_context as read
+    line = lambda s, sizes=None: [(c, "", (sizes or {}).get(i, 10.0)) for i, c in enumerate(s)]
+    assert read(line("t = 29.541"), 4) == "−"
+    assert read(line("3502400 m"), 3) == "–"
+    assert read(line("Pereda2Suberbiola"), 6) == "-"
+    assert read(line("yr21"), 2) == "−"
+    assert read(line("7A2G)"), 2) == "–"
+    assert read(line("1026", {2: 7.0, 3: 7.0}), 2) == "−"      # 10 to the minus 6: the 6 is smaller
