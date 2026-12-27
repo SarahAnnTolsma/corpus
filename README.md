@@ -178,6 +178,7 @@ for its options. Each command is a script in `scripts/`, and
 | `corpus repair cjk` | correct CJK vision misreads from a born-digital text layer |
 | `corpus repair gutter-numbers` | remove a manuscript's line numbers, matched to the PDF's |
 | `corpus repair matrix-rows` | correct character-matrix rows of a page from the PDF's born-digital text layer |
+| `corpus repair number-signs` | signs lost beside numbers in tables and lists (0.0315 ± 0.00069), placed by the numbers |
 | `corpus repair page-breaks` | split paragraphs marker filed wholly under the page they end on |
 | `corpus repair page-markers` | add page markers to a conversion that has none |
 | `corpus repair table-pages` | replace pages whose tables are wrongly converted with a vision read |

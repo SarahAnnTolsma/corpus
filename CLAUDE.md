@@ -143,6 +143,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus qc specimen-ids` | `qc_specimen_ids.py` | Accession numbers inked on specimens in figure photos (vision; `/specimen-id-scan`) |
 | `corpus qc textlayer` | `qc_textlayer.py` | Vision output against the PDF's own text layer |
 | `corpus qc tables` | `qc_tables.py` | Tables whose structure suggests a wrong conversion; `--judge` asks a model whether each flagged table matches its page image, `--judge-all` every table (use this at intake: structure alone misses about a quarter of damaged tables) |
+| `corpus repair number-signs` | `repair_number_signs.py` | Signs lost beside numbers in tables and reference lists (±, –, °), placed by the numbers; run after `repair symbols` |
 | `corpus repair table-pages` | `repair_table_pages.py` | Replace whole pages of a marker conversion with a vision read (about $0.02-0.05 a page), re-judge the new tables; pages still judged damaged are held back unless `--accept`; a translated paper is repaired in its original and those pages translated again |
 | `corpus repair matrix-rows` | `repair_matrix_rows.py` | Rewrite character-matrix rows from a born-digital text layer, matched by taxon label (free); run after any vision read of a matrix page |
 | `corpus repair tables-batch` | `repair_tables_batch.py` | Clean-up of papers already held: judge every table, add pages marker dropped, replace damaged pages or convert the paper whole by vision; stops at `--budget` |
