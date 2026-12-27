@@ -24,6 +24,7 @@ import datetime
 from collections import Counter
 import re
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 LARGE_SHEET_CHARS = 200_000     # a sheet over this is marked large in the manifest
@@ -85,6 +86,13 @@ def _sections(code: str) -> list[str]:
     return parts + [current]
 
 
+def _rounded(value: float, decimals: int) -> Decimal:
+    """`value` to `decimals` places as Excel rounds: from the 15 digits it
+    keeps, a half away from zero (4.5 is 5), where Python's formatting takes a
+    half to the even digit (4.5 is 4) and 1.005 down to 1.00."""
+    return Decimal(f"{value:.15g}").quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP)
+
+
 def format_number(value: float, code: str) -> str:
     """`value` as the Excel number format `code` displays it. Covers General,
     digit placeholders, thousands separators, percent, scientific notation, the
@@ -143,7 +151,8 @@ def format_number(value: float, code: str) -> str:
         else:
             whole, _, frac = body.partition(".")
             decimals = len(re.sub(r"[^0#?]", "", frac))
-            number = f"{value:,.{decimals}f}" if "," in whole.strip(",") else f"{value:.{decimals}f}"
+            exact = _rounded(value, decimals)
+            number = f"{exact:,.{decimals}f}" if "," in whole.strip(",") else f"{exact:.{decimals}f}"
             optional = len(frac) - len(frac.rstrip("#"))
             if decimals and optional:                       # trailing '#' digits are dropped when zero
                 head, tail = number.split(".")
