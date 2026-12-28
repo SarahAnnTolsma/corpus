@@ -21,6 +21,11 @@ from corpus import sheets
     (13, "@", "13"),                    # a number in a cell set to Text
     (13, "0;-0;0;@", "13"),
     (12.5, '"run "@', "run 12.5"),
+    (4.5, "0", "5"),                    # Excel takes a half away from zero
+    (-4.5, "0", "-5"),
+    (74.945, "0.00", "74.95"),
+    (0.3125, "0.0%", "31.3%"),
+    (2.4999999999999996, "0", "3"),     # 2.5 in the 15 digits Excel keeps
 ])
 def test_format_number(value, code, shown):
     assert sheets.format_number(value, code) == shown
