@@ -128,3 +128,46 @@ def captions_without_table(text: str) -> list[int]:
             continue
         out.append(page)
     return out
+
+
+# A caption opens its line: "Table 3.", "**Tabla 3.** Cuadro de ...", "## TABLE IV". Words after the
+# number must not make it a sentence ("Table 3 shows"), and something must follow it or set it off.
+CAPTION = re.compile(
+    r"^[ \t>#]*(?P<mark>[*_]{1,3}|<b>)?[ \t]*(?:Supplementary[ \t]+)?"
+    r"(?:Table|Tabla|Cuadro|Tableau|Tabelle|Tabela|Tabella|Таблица|表)[ \t]*"
+    r"(?P<number>\d{1,2}(?:\.\d{1,2})?|[IVX]{1,6})(?![\w%])"
+    r"(?P<after>[^\n]*)$", re.M | re.I)
+_IN_PROSE = re.compile(r"[ \t]*(?:\(?(?:shows?|lists?|gives?|presents?|summari[sz]es?|provides?|contains?|includes?|and|or|in|of|for|to|is|are|"
+                       r"was|were|with|muestra|presenta|resume|y|e|en|de)\b|[,;)\]]|[-–][ \t]*\d)", re.I)
+
+
+def captions(text: str) -> list[tuple[str, int | None]]:
+    """(number, page) of each line that reads as a table's caption."""
+    marks = [(m.start(), int(m.group(1))) for m in MARKER.finditer(text)]
+    out, at, page = [], 0, None
+    for m in CAPTION.finditer(text):
+        while at < len(marks) and marks[at][0] <= m.start():
+            page = marks[at][1]
+            at += 1
+        after = m["after"]
+        if _IN_PROSE.match(after) or not (m["mark"] or re.search(r"\w{3}", after)):
+            continue
+        out.append((m["number"].upper(), page))
+    return out
+
+
+def without_table(text: str) -> list[tuple[str, int]]:
+    """Captions whose table is not in the text: [(number, page), ...].
+
+    A converter can keep a caption and drop its table (all four correlation
+    charts of chiesa2019z), and a check of the tables that are there sees
+    nothing wrong. A caption is satisfied by a table on its page or on the page
+    before or after it; a number captioned more than once ("continued"), by a
+    table near any of its captions. Text without page markers gives nothing."""
+    tables_on = {t["page"] for t in find(text) if t["page"] and len(t["rows"]) > 1}
+    pages: dict[str, list[int]] = {}
+    for number, page in captions(text):
+        if page:
+            pages.setdefault(number, []).append(page)
+    return sorted(((number, on[0]) for number, on in pages.items()
+                   if not any(p + d in tables_on for p in on for d in (-1, 0, 1))), key=lambda c: c[1])

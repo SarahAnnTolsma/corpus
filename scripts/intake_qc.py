@@ -30,6 +30,15 @@ Triage rules (from docs/notes/conversion.md, "Stub markdown"):
     table judge used to agree with them. Vision conversions turn such pages by
     themselves; for marker's, `corpus repair table-pages --key KEY --pages N`
     reads them upright.
+  - a table caption with no table on its page or the pages beside it →
+    `missing_tables`: marker can keep the caption and drop the table, which
+    `qc tables` cannot see, since it judges only the tables that are there.
+    Look at the page: a table kept as a plain list is flagged too, and is fine.
+  - in a vision conversion, a page that opens with a heading while the page
+    before stops in the middle of a sentence → `skipped_top`: the read may have
+    started at a title halfway down the page and left out what stands above it
+    (zan2005a p. 10). Look at the page: most are a figure, a table or a new
+    chapter set between the two halves of the sentence, and are fine.
   - in a marker conversion, a paragraph, caption or table the PDF prints and
     the markdown lacks → `dropped_text`, with the page and how each gap begins
     (`corpus qc dropped-text` lists them all). Look at the page: a neighbouring
@@ -48,7 +57,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, asdict
-from corpus import dropped_text, lost_symbols, unreadable
+from corpus import dropped_text, lost_symbols, page_joins, unreadable
 from corpus.config import MD_DIR
 from corpus.manifest import load as manifest_load
 from corpus.keys import read_keys_file
@@ -70,7 +79,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "lost_symbols" | "sideways_tables" | "dropped_text"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "lost_symbols" | "sideways_tables" | "missing_tables" | "skipped_top" | "dropped_text"
     note: str
 
 
@@ -173,6 +182,26 @@ def sideways_tables(key: str, turned: set[int]) -> list[int]:
         doc.close()
 
 
+def missing_tables_note(key: str) -> str:
+    """The table captions with no table near them, with their pages; "" for none."""
+    from corpus import tables
+    original, md = MD_DIR / f"{key}.original.md", MD_DIR / f"{key}.md"
+    text = (original if original.is_file() else md).read_text(encoding="utf-8", errors="replace")
+    missing = tables.without_table(text)
+    if not missing:
+        return ""
+    return (f"{len(missing)} table caption(s) with no table: "
+            + ", ".join(f"{number} (p. {page})" for number, page in missing[:12]) + (" ..." if len(missing) > 12 else ""))
+
+
+def skipped_tops(key: str) -> list[int]:
+    """Pages whose vision read may have left out the top (corpus.page_joins)."""
+    from corpus.config import PDF_DIR
+    original, md = MD_DIR / f"{key}.original.md", MD_DIR / f"{key}.md"
+    text = (original if original.is_file() else md).read_text(encoding="utf-8", errors="replace")
+    return page_joins.skipped_tops(text, PDF_DIR / f"{key}.pdf")
+
+
 def dropped_text_note(key: str, *, shown: int = 6) -> str:
     """The pages where a paragraph, caption or table the PDF prints is not in
     the markdown (corpus.dropped_text), and how each gap begins; "" for none."""
@@ -245,6 +274,15 @@ def qc_one(key: str, manifest: dict) -> QcRow:
                      + ", ".join(map(str, across[:30])))
         if flag == "ok":
             flag = "sideways_tables"
+    if md.exists() and (note := missing_tables_note(key)):
+        notes.append(note)
+        if flag == "ok":
+            flag = "missing_tables"
+    if md.exists() and tool == "claude-vision" and (tops := skipped_tops(key)):
+        notes.append(f"{len(tops)} page(s) open with a heading while the page before stops mid-sentence: "
+                     + ", ".join(map(str, tops[:20])) + (" ..." if len(tops) > 20 else ""))
+        if flag == "ok":
+            flag = "skipped_top"
 
     if md.exists() and str(tool).startswith("marker") and flag != "image_only" and (note := dropped_text_note(key)):
         notes.append(note)
@@ -278,9 +316,15 @@ def print_table(rows: list[QcRow]) -> int:
             print("  for lost signs: corpus repair symbols --key KEY; if this flag stays, corpus convert vision --key KEY --force")
         if any("printed sideways" in r.note for r in rows):
             print("  for tables printed sideways: corpus repair table-pages --key KEY --pages N,N")
+        if any("caption(s) with no table" in r.note for r in rows):
+            print("  for captions with no table: look at the page (corpus page image --key KEY --page N); if the table "
+                  "is gone, corpus repair table-pages --key KEY --pages N,N")
         if any("the markdown lacks" in r.note for r in rows):
             print("  for a passage the markdown lacks: look at the page (corpus page image --key KEY --page N); if it is "
                   "not another article or a figure's lettering, corpus repair table-pages --key KEY --pages N,N")
+        if any("stops mid-sentence" in r.note for r in rows):
+            print("  for a page that may lack its top: look at it (corpus page image --key KEY --page N); if text above the "
+                  "heading is missing, write it in from the image, in the page's cached read too")
     return nonok
 
 
