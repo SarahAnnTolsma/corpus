@@ -1121,6 +1121,37 @@ def test_the_printed_page_is_read_from_page_edges_and_counted_across_a_page_that
     printed.offsets.cache_clear()
 
 
+def test_a_text_layer_a_page_behind_its_images_gives_the_page_the_image_shows(monkeypatch, tmp_path):
+    # molnar1996a: the image of printed p. 643 (PDF p. 5) carries the text of
+    # p. 642; the first layer page belongs to no image, and the sheet BHL adds
+    # at the end has its own text.
+    import pypdfium2
+    from corpus import printed
+    layer = ["638\nthe end of another paper", "A TITLE\ntext", "640\ntext", "RUNNING HEAD 641\ntext", "642\ntext",
+             "RUNNING HEAD 643\ntext", "This file was generated 15 January 2025"]
+
+    class Doc(list):
+        close = staticmethod(lambda: None)
+
+    class Page(str):
+        get_textpage = lambda self: self
+        get_text_bounded = lambda self: str(self)
+
+    (tmp_path / "k.pdf").touch()
+    monkeypatch.setattr(printed, "PDF_DIR", tmp_path)
+    monkeypatch.setattr(printed, "paper_paths", lambda key: [])
+    monkeypatch.setattr(pypdfium2, "PdfDocument", lambda path: Doc(map(Page, layer)))
+    for behind, expected in ((1, ["639", "640", "641", "642", "643"]), (0, ["638", "639", "640", "641", "642"])):
+        entry = {"conversion": {"text_layer": {"pages_behind": behind}}}
+        monkeypatch.setattr(printed.manifest, "load", lambda *a, **k: {"k": entry})
+        for cached in (printed.layer_pages_behind, printed.edge_lines, printed.offsets):
+            cached.cache_clear()
+        assert [printed.printed_page("k", n)["printed"] for n in range(1, 6)] == expected
+        assert printed.edge_lines("k")[7] == ["This file was generated 15 January 2025"] * 2
+    for cached in (printed.layer_pages_behind, printed.edge_lines, printed.offsets):
+        cached.cache_clear()
+
+
 def test_an_excerpt_of_two_page_runs_gives_each_run_its_own_numbers_and_counts_nothing_across_the_break(monkeypatch):
     from corpus import printed
     pages = {1: ["268 GEOLOGY", "t"], 2: ["A CHAPTER 269", "t"], 3: ["270 GEOLOGY", "t"], 4: ["A CHAPTER 271", "t"],

@@ -19,6 +19,7 @@ import re
 from collections import Counter
 from functools import lru_cache
 
+from corpus import manifest
 from corpus.config import PDF_DIR
 from corpus.pages import MARKER, segments
 from corpus.quotes import paper_paths
@@ -45,6 +46,9 @@ NOT_MIDDLE = re.compile(r"(?:^[\d\s]+|(?:©|#|\(c\)|\bcopyright|\bx) |\b(?:table
 # "Page 15 of 54" (Springer's article-numbered journals) names the page itself.
 PAGE_OF = re.compile(r"\bpage (\d{1,4}) of \d{1,4}\b", re.I)
 EDGE = 3                                     # lines looked at, at the head and at the foot
+# The sheet the Biodiversity Heritage Library adds to a download: its text is
+# always its own, even where the paper's text layer is shifted.
+ADDED_SHEET = re.compile(r"\bThis file was generated\b")
 
 
 def split(label: str) -> tuple[str, int]:
@@ -53,17 +57,29 @@ def split(label: str) -> tuple[str, int]:
 
 
 @lru_cache(maxsize=64)
+def layer_pages_behind(key: str) -> int:
+    """How many pages the PDF's text layer lags its page images: 0 but for a few
+    scans whose manifest entry says so (conversion.text_layer.pages_behind).
+    At 1, the text of the image on PDF p. 5 is in the layer of p. 6."""
+    entry = manifest.load(track=False).get(key) or {}
+    return ((entry.get("conversion") or {}).get("text_layer") or {}).get("pages_behind") or 0
+
+
+@lru_cache(maxsize=64)
 def edge_lines(key: str) -> dict[int, list[str]]:
-    """{PDF page: its first and last lines}, from the text layer where it has text."""
+    """{PDF page: its first and last lines}, from the text layer where it has
+    text. The page is the one whose image shows the lines."""
     out: dict[int, list[str]] = {}
+    behind = layer_pages_behind(key)
     pdf = PDF_DIR / f"{key}.pdf"
     if pdf.is_file():
         import pypdfium2 as pdfium
         doc = pdfium.PdfDocument(str(pdf))
         for n in range(len(doc)):
             lines = [line.strip() for line in doc[n].get_textpage().get_text_bounded().replace("\r", "").splitlines() if line.strip()]
-            if lines:
-                out[n + 1] = lines[:EDGE] + lines[-EDGE:]
+            page = n + 1 if any(ADDED_SHEET.search(line) for line in lines) else n + 1 - behind
+            if lines and page >= 1:
+                out[page] = lines[:EDGE] + lines[-EDGE:]
         doc.close()
     paths = paper_paths(key)
     if paths:                                # pages with no text layer: what the conversion kept
