@@ -196,3 +196,16 @@ def test_strip_frontmatter_removes_wiley_society_and_early_view_stamps():
     assert "Downloaded from" not in out
     assert "Body one." in out and "Body two, citing https://onlinelibrary.wiley.com/doi/10.1002/x." in out
     assert numbers(out) == numbers(text)
+
+
+def test_strip_frontmatter_removes_the_cambridge_cover_lines_only():
+    import clean_frontmatter
+    text = ("<!-- page 1 -->\n\n# **Journal of Examples**\n\nhttp://journals.cambridge.org/JEX\n\n"
+            "Additional services for *Journal of Examples:*\n\n"
+            "Email alerts: Click here Subscriptions: Click here Commercial reprints: Click here Terms of use : Click here\n\n"
+            "# **A new ceratopsian**\n\n#### **How to cite this article:**\n\nA. Author (2015). A new ceratopsian.\n\n"
+            "<!-- page 2 -->\n\n**Request Permissions :** Click here\n\n# A new ceratopsian\n\n" + "Body text. " * 40 + "\n")
+    out = clean_frontmatter.strip_file(text)[0]
+    assert "Click here" not in out and "journals.cambridge.org" not in out and "Journal of Examples" not in out
+    assert "**A new ceratopsian**" in out and "How to cite this article" in out
+    assert numbers(out) == numbers(text)
