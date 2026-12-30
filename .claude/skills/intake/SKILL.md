@@ -342,6 +342,30 @@ For language-audit hits that are real non-English content (not CID garbage):
 
 Backs up to `markdown/{key}.original.md` and refuses if result is `<50%` original size. Both the translated and `.original.md` files get committed. For a bilingual paper whose English abstract makes language detection return English and skip the file, force the source language with `--src-lang` (e.g. `zh-cn`, `de`), one key per run.
 
+**Then audit every translation of the batch, before indexing** (free, no API
+calls; `partial=0` from the translator does not mean the text is clean):
+
+```bash
+./.runtime/venv/bin/corpus qc translations --key KEY1 --key KEY2
+```
+
+Read each flagged page against the same page of `{key}.original.md`:
+
+- `note(p. N)`: the model's working notes are in the text ("→ need to
+  translate", "Translation:"). `artifact`, `repeat` and `source-para` are the
+  other marks of a false start. Delete the note and the discarded attempt, or
+  translate the page again:
+  `corpus convert retranslate --key KEY --pages N --fresh --apply`.
+- `short-chunk`, `truncated`: a passage may be missing. Compare, then
+  retranslate the page.
+- `source-script`, `long-page`: often harmless (a reference list or masthead
+  kept in its own script, page markers out of step). Look before acting.
+
+A flag you have read and judged harmless can stay; say so in the summary. The
+audit does not check meaning: also compare formation and stage names, numbers
+and specimen numbers page by page with the original (`docs/notes/conversion.md`,
+"Formation names in Russian translations").
+
 ## 8b. Supplementary data (`supplementary/` → `markdown/supplementary/`)
 
 Supplementary files are auxiliary data from a paper already in `pdfs/` —
@@ -601,7 +625,7 @@ After conversion (Path A/D):
 ├── Body is cover-page boilerplate (T&F pattern) → set vision_ocr_needed; rerun via §7
 ├── intake_qc `dropped_pages`, or a table judged damaged (§7b) → repair table-pages, or vision OCR the whole paper
 ├── qc_languages flag on English journal → marker CID-garbage; vision OCR
-└── qc_languages flag on actual non-English → translate via §8
+└── qc_languages flag on actual non-English → translate via §8, then `corpus qc translations`
 ```
 
 ## Cost reference
