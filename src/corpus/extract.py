@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
 import os
 import json
 import re
@@ -211,8 +212,20 @@ def paper_files(key: str) -> list[dict]:
     return files
 
 
-def _conversion(key: str) -> dict:
-    return ((read_json(MANIFEST, None) or {}).get(key) or {}).get("conversion") or {}
+MANIFEST_READ: dict = {}                     # {"of": (path, mtime, size), "data": the manifest then}
+
+
+def _manifest() -> dict:
+    """The manifest, parsed again only when the file has changed. To read
+    from only: corpus.manifest.update() writes it."""
+    try:
+        stat = MANIFEST.stat()
+    except FileNotFoundError:
+        return {}
+    of = (str(MANIFEST), stat.st_mtime_ns, stat.st_size)
+    if MANIFEST_READ.get("of") != of:
+        MANIFEST_READ.update(of=of, data=read_json(MANIFEST, None) or {})
+    return MANIFEST_READ["data"]
 
 
 def unresolved_table_pages(key: str) -> list[int]:
@@ -222,13 +235,14 @@ def unresolved_table_pages(key: str) -> list[int]:
     and those a table check found and nobody has repaired yet
     (damaged_table_pages). A statement quoted from a table on such a page
     checks verbatim against text that may not be what the page prints."""
-    return sorted(set(_conversion(key).get("table_pages_unresolved") or []) | set(damaged_table_pages(key)))
+    conversion = (_manifest().get(key) or {}).get("conversion") or {}
+    return sorted(set(conversion.get("table_pages_unresolved") or []) | set(damaged_table_pages(key)))
 
 
 def damaged_table_pages(key: str) -> list[int]:
     """The pages of unresolved_table_pages no repair has been tried on
     (conversion.table_check.damaged_table_pages, set by `corpus qc tables`)."""
-    conversion = _conversion(key)
+    conversion = (_manifest().get(key) or {}).get("conversion") or {}
     return sorted(set((conversion.get("table_check") or {}).get("damaged_table_pages") or [])
                   - set(conversion.get("table_pages_unresolved") or []))
 
@@ -244,7 +258,7 @@ def chapters_of(key: str) -> list[dict]:
     is read through its chapters, which name their own authors; its own
     markdown holds only what is not in a chapter (front matter, the shared
     reference list, indexes)."""
-    return ((read_json(MANIFEST, None) or {}).get(key) or {}).get("chapters") or []
+    return (_manifest().get(key) or {}).get("chapters") or []
 
 
 def book_references(key: str, question: dict) -> dict | None:
@@ -259,7 +273,7 @@ def book_references(key: str, question: dict) -> dict | None:
     """
     if literature.HEADING not in "".join(question.get(name) or "" for name in ("system", "prompt", "prompt_template")):
         return None
-    for book, entry in (read_json(MANIFEST, None) or {}).items():
+    for book, entry in _manifest().items():
         where = entry.get("reference_list")
         if not where or key not in [c["key"] for c in entry.get("chapters") or []]:
             continue
@@ -456,6 +470,18 @@ def alive(pid) -> bool:
     return True
 
 
+FOLDED: dict[str, str] = {}                  # SHA-256 of a file -> quotes.folded_hash of its text
+
+
+def _folded_hash(digest: str, content: bytes) -> str:
+    """Folding a paper takes up to a second, and a paper can have a hundred
+    extractions that each ask for it: once per version of the file is enough."""
+    if digest not in FOLDED:
+        with io.TextIOWrapper(io.BytesIO(content), encoding="utf-8", errors="replace") as text:
+            FOLDED[digest] = quotes.folded_hash(text.read())     # line ends as Path.read_text gives them
+    return FOLDED[digest]
+
+
 def status(folder: Path, *, known: dict | None = None, subject: dict | None = None,
            context=NOT_GIVEN) -> dict:
     """{"status": evicted | running | incomplete | superseded | stale | current, "reason", "date"} as of now.
@@ -520,9 +546,11 @@ def status(folder: Path, *, known: dict | None = None, subject: dict | None = No
         if not path.is_file():
             reasons.append(f"{recorded['path']} is gone")
             continue
-        if hashlib.sha256(path.read_bytes()).hexdigest() == recorded["sha256"]:
+        content = path.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        if digest == recorded["sha256"]:
             continue
-        if quotes.folded_hash(path.read_text(encoding="utf-8", errors="replace")) == recorded["folded_sha256"]:
+        if _folded_hash(digest, content) == recorded["folded_sha256"]:
             markup_only = True
         else:
             reasons.append(f"the text of {recorded['path']} has changed since this read")
@@ -544,17 +572,22 @@ def status(folder: Path, *, known: dict | None = None, subject: dict | None = No
     return out
 
 
-def record_status(folder: Path, state: dict) -> None:
-    """Keep result.json's stored status in step with the one just computed."""
+def record_status(folder: Path, state: dict, index: bool = True) -> bool:
+    """Keep result.json's stored status in step with the one just computed;
+    True when it had changed. `index=False` leaves the paper's index.md to
+    the caller, who has more of its extractions to record."""
     result = read_json(folder / "result.json", None)
     if result is None:
-        return
+        return False
     stored = {k: result.get(k) for k in ("status", "reason", "date")}
     wanted = {k: state.get(k) for k in ("status", "reason", "date")}
-    if stored != wanted:
-        result.update(wanted)
-        store(folder / "result.json", result)
+    if stored == wanted:
+        return False
+    result.update(wanted)
+    store(folder / "result.json", result)
+    if index:
         write_index(key_of(folder))
+    return True
 
 
 def still_verbatim(folder: Path) -> dict:
@@ -1511,11 +1544,15 @@ def _rename_folders(old: str, new: str) -> bool:
     return True
 
 
-def write_index(key: str) -> None:
-    """extractions/{key}/index.md: one row per extraction, with its status when written."""
+def render_index(key: str, include=None) -> str:
+    """The text of extractions/{key}/index.md: one row per extraction, sorted
+    by ID, with its status now. `include(folder)`, when given, says which
+    extractions get a row (corpus.extract_commit leaves out uncommitted ones)."""
     rows = ["| ID | Question | Subject | Date | Model | Statements | Status |",
             "| --- | --- | --- | --- | --- | --- | --- |"]
     for folder in extraction_folders(key):
+        if include is not None and not include(folder):
+            continue
         request = read_json(folder / "request.json", {})
         result = read_json(folder / "result.json", None)
         ident = request.get("identity", {})
@@ -1524,9 +1561,14 @@ def write_index(key: str) -> None:
         count = len(result["statements"]) if result else "-"
         rows.append(f"| {folder.name} | {ident.get('question')} v{ident.get('version')} | {ident.get('subject')} "
                     f"| {str(request.get('created', ''))[:10]} | {models} | {count} | {state} |")
-    (DIR / key).mkdir(parents=True, exist_ok=True)
     unresolved = unresolved_table_pages(key)
     note = (f"\nTables on PDF pages {', '.join(map(str, unresolved))} of this paper are known to be wrongly converted "
             "and could not be repaired: check a statement quoted from those pages against the page image.\n"
             if unresolved else "")
-    atomic_write_text(DIR / key / "index.md", f"# Extractions: {key}\n\n" + "\n".join(rows) + "\n" + note)
+    return f"# Extractions: {key}\n\n" + "\n".join(rows) + "\n" + note
+
+
+def write_index(key: str) -> None:
+    text = render_index(key)
+    (DIR / key).mkdir(parents=True, exist_ok=True)
+    atomic_write_text(DIR / key / "index.md", text)

@@ -245,6 +245,7 @@ for its options. Each command is a script in `scripts/`, and
 | Command | What it does |
 |---|---|
 | `corpus extract cited-by` | stored extractions whose statements cite a given paper |
+| `corpus extract commit` | commit chosen extractions only, with their lines of index.md and latest.json |
 | `corpus extract evict` | mark an extraction as evicted: its statements are never returned again |
 | `corpus extract find` | every current extraction for a question and subject, across all papers |
 | `corpus extract recheck` | check stored extractions' quotes and reference entries again, with no model call |
