@@ -757,6 +757,25 @@ def test_a_title_under_another_author_and_year_is_not_accepted_and_stubs_match_b
     assert (hit["key"], hit["accepted"]) == ("fassett1971z", True)
 
 
+def test_a_paper_not_in_the_bib_is_found_by_the_doi_in_its_recorded_citation():
+    from corpus import cite_match, manifest
+    stub = lambda text, **more: {"acquisition": {"pdf_path": "pdfs/x.pdf", "acquired_for": text}, **more}
+    read = lambda text: manifest.cited_doi(stub(text))
+    assert read("McIntosh, J. S. 1990. Species determination. pp. 53-69. doi:10.1017/CBO9780511608377.007") == "10.1017/cbo9780511608377.007"
+    assert read("Varricchio, D. J. 2010. A distinct dinosaur life history? (doi: 10.1130/2010.2465(17)).") == "10.1130/2010.2465(17)"
+    assert read("Bohor 1987. doi:10.1130/0091-7613(1987)15<896:SQGATK>2.3.CO;2.") == "10.1130/0091-7613(1987)15<896:sqgatk>2.3.co;2"
+    assert read("Peyer 2006. doi:10.1671/0272-4634(2006)26[879:AROCFT]2.0.CO;2") == "10.1671/0272-4634(2006)26[879:arocft]2.0.co;2"
+    assert read("Marsh, O. C. 1872. No DOI.") is None and manifest.cited_doi({}) is None
+    # The bib's DOI wins, whichever entry comes first and whatever a citation says.
+    entries = {"early1990z": stub("Early 1990. doi:10.1234/ABC"), "early1990a": {"doi": "10.1234/abc"},
+               "late2000a": stub("Late 2000. doi:10.1234/wrong", citation={"doi": "10.1234/Right"}),
+               "stub2001z": stub("Stub 2001. doi:10.1234/stub.")}
+    index = cite_match.build_index(entries)
+    assert {doi: key for doi, (key, _) in index["by_doi"].items()} == {
+        "10.1234/abc": "early1990a", "10.1234/right": "late2000a", "10.1234/stub": "stub2001z"}
+    assert cite_match.holds("Stub, A. 2001.", "10.1234/STUB", index) == ("stub2001z", True, "doi")
+
+
 def test_quotes_split_with_a_short_tail_table_cells_and_unfinished_endings():
     from corpus import quotes
     text = ("<!-- page 3 -->\n\nThe Bisti Member comprises two brown-capped sandstones and a thin coal (Hunt,\n\n---\n\n"

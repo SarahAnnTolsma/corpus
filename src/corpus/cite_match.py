@@ -29,6 +29,8 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
+from corpus.manifest import cited_doi, recorded_doi
+
 # Title similarity floor for test 3. 0.93 admits a wrong letter or two in a
 # 60-character title while still rejecting different papers by the same author.
 TITLE_FUZZ = 0.93
@@ -92,6 +94,7 @@ _NOT_A_TITLE = re.compile(
     re.IGNORECASE)
 # ... or carries a volume/page/DOI signature, which a title does not.
 _MASTHEAD = re.compile(r"\bv\.\s*\d+|\bvol\.?\s*\d+|\bDOI:|\b\d{4},\s*v", re.I)
+_HOMEPAGE = re.compile(r"\s*".join("journalhomepage"), re.I)   # also letterspaced: "j o u r n a l h om e p a g e"
 
 
 def _markdown_titles(repo, key: str) -> list[str]:
@@ -112,6 +115,13 @@ def _markdown_titles(repo, key: str) -> list[str]:
         # heading further down cannot pose as the title.
         for m in list(_H1.finditer(head))[:3]:
             t = re.sub(r"[*_`]", "", m.group(1)).strip()
+            # An Elsevier masthead names the journal in a heading with the
+            # "journal homepage:" line just below it. quinney2013z's first
+            # heading, "Palaeogeography, Palaeoclimatology, Palaeoecology",
+            # passed the word and signature tests and was accepted for any
+            # citation of a paper in that journal.
+            if _HOMEPAGE.search(head[m.end():m.end() + 200]):
+                continue
             if (len(norm(t)) >= 30 and not _NOT_A_TITLE.match(t)
                     and not _MASTHEAD.search(t)):
                 out.append(t)
@@ -126,7 +136,7 @@ def build_index(manifest: dict, repo=None) -> dict:
     by_doi, titles = {}, []
     for k, v in manifest.items():
         c = v.get("citation") or {}
-        d = (v.get("doi") or c.get("doi") or "").lower().strip()
+        d = recorded_doi(v)
         pdf = bool((v.get("acquisition") or {}).get("pdf_path"))
         yr = str(v.get("year") or c.get("year") or "") or _key_year(k)
         if d:
@@ -189,6 +199,10 @@ def build_index(manifest: dict, repo=None) -> dict:
     # Matching returns the first hit, so try entries with a PDF first. The sort
     # is stable, so manifest order still decides among equals.
     titles.sort(key=lambda row: not row[2])
+    for k, v in manifest.items():        # after the bib's DOIs, which win over a citation's
+        d = None if recorded_doi(v) else cited_doi(v)
+        if d:
+            by_doi.setdefault(d, (k, bool((v.get("acquisition") or {}).get("pdf_path"))))
     return {"by_doi": by_doi, "titles": titles, "first_author": first_author,
             "by_pages": by_pages, "pages": pages_of, "volumes": volumes}
 
