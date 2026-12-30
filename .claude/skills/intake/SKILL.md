@@ -186,7 +186,7 @@ EOF
   --workers 1 --force --keys-file /tmp/intake_keys.txt
 ```
 
-Marker takes ~30-60s/PDF on Apple Silicon; budget accordingly. **`--workers 1` is mandatory** — workers≥2 hits an MPS contention bug. For long or image-heavy PDFs on a 16 GB machine add `--low-memory`.
+Marker takes ~30-60s/PDF on Apple Silicon; budget accordingly. **`--workers 1` is mandatory** — workers≥2 hits an MPS contention bug. The script splits long PDFs, scales down oversized pages and stops a run that outgrows memory (conversion notes, "Marker memory"); `--low-memory` applies the small settings to a whole batch.
 
 **Embedded raster-image extraction is not part of intake**: the figures are rarely needed and cost several MB per paper. If you need the figures from a specific paper, run `/extract-images {key}` (`corpus pdf images --key {key}`) on demand; it rips them into `pdf_images/{key}/`.
 
