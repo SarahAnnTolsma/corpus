@@ -30,6 +30,11 @@ Triage rules (from docs/notes/conversion.md, "Stub markdown"):
     table judge used to agree with them. Vision conversions turn such pages by
     themselves; for marker's, `corpus repair table-pages --key KEY --pages N`
     reads them upright.
+  - in a marker conversion, a paragraph, caption or table the PDF prints and
+    the markdown lacks → `dropped_text`, with the page and how each gap begins
+    (`corpus qc dropped-text` lists them all). Look at the page: a neighbouring
+    article or a figure's lettering is no loss. Otherwise
+    `corpus repair table-pages --key KEY --pages N`.
 
 Examples:
 
@@ -43,7 +48,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, asdict
-from corpus import lost_symbols, unreadable
+from corpus import dropped_text, lost_symbols, unreadable
 from corpus.config import MD_DIR
 from corpus.manifest import load as manifest_load
 from corpus.keys import read_keys_file
@@ -65,7 +70,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "lost_symbols" | "sideways_tables"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "lost_symbols" | "sideways_tables" | "dropped_text"
     note: str
 
 
@@ -168,6 +173,22 @@ def sideways_tables(key: str, turned: set[int]) -> list[int]:
         doc.close()
 
 
+def dropped_text_note(key: str, *, shown: int = 6) -> str:
+    """The pages where a paragraph, caption or table the PDF prints is not in
+    the markdown (corpus.dropped_text), and how each gap begins; "" for none."""
+    from corpus.config import PDF_DIR
+    pdf, original, md = PDF_DIR / f"{key}.pdf", MD_DIR / f"{key}.original.md", MD_DIR / f"{key}.md"
+    if not pdf.is_file():
+        return ""
+    text = (original if original.is_file() else md).read_text(encoding="utf-8", errors="replace")
+    gaps = [g for g in dropped_text.in_paper(pdf, text) if g.kind in ("text", "caption")]
+    if not gaps:
+        return ""
+    return (f"{len(gaps)} passage(s) the PDF prints and the markdown lacks: "
+            + "; ".join(f"p. {g.page}, {g.words} words: \"{g.text[:50]}...\"" for g in gaps[:shown])
+            + (" ..." if len(gaps) > shown else ""))
+
+
 def qc_one(key: str, manifest: dict) -> QcRow:
     entry = manifest.get(key, {}) or {}
     conv = entry.get("conversion") or {}
@@ -225,6 +246,11 @@ def qc_one(key: str, manifest: dict) -> QcRow:
         if flag == "ok":
             flag = "sideways_tables"
 
+    if md.exists() and str(tool).startswith("marker") and flag != "image_only" and (note := dropped_text_note(key)):
+        notes.append(note)
+        if flag == "ok":
+            flag = "dropped_text"
+
     return QcRow(
         key=key, pages=pages, md_kb=sz / 1024.0, bpp=bpp,
         tool=tool, flag=flag, note="; ".join(notes),
@@ -252,6 +278,9 @@ def print_table(rows: list[QcRow]) -> int:
             print("  for lost signs: corpus repair symbols --key KEY; if this flag stays, corpus convert vision --key KEY --force")
         if any("printed sideways" in r.note for r in rows):
             print("  for tables printed sideways: corpus repair table-pages --key KEY --pages N,N")
+        if any("the markdown lacks" in r.note for r in rows):
+            print("  for a passage the markdown lacks: look at the page (corpus page image --key KEY --page N); if it is "
+                  "not another article or a figure's lettering, corpus repair table-pages --key KEY --pages N,N")
     return nonok
 
 
