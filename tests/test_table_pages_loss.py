@@ -82,6 +82,8 @@ def test_the_command_holds_refuses_and_records(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(tool, "VISION_CACHE", tmp_path / "cache")
     monkeypatch.setattr(tool, "pdf_path", lambda key: tmp_path / "k.pdf")
     monkeypatch.setattr(tool, "load_env", lambda: None)
+    # No call is made: ocr() above stands in for one, and the package is optional.
+    monkeypatch.setitem(sys.modules, "anthropic", __import__("types").SimpleNamespace(AsyncAnthropic=lambda **_kw: None))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "unused")
     monkeypatch.setattr(tool, "ocr_one_page", ocr)
     monkeypatch.setattr(tool.manifest, "load", lambda **_kw: entry)
