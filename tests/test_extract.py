@@ -1407,3 +1407,135 @@ def test_extract_find_with_replaced_gives_the_statements_of_the_read_before(root
     monkeypatch.setattr(sys, "argv", ["extract_find", "--question", QUESTION["name"], "--subject", SUBJECT["slug"]])
     find.main()
     assert "replaced" not in json.loads(capsys.readouterr().out)["current"][0]
+
+
+# ---------------------------------------------------------------- extract commit
+
+@pytest.fixture
+def repo(root, reads, monkeypatch):
+    """The corpus of `root` as a git repository with one commit; returns a
+    function that runs git in it."""
+    import subprocess
+    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"):
+        monkeypatch.delenv(name, raising=False)     # set when the tests run from a hook
+
+    def run(*args):
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+    run("init", "-q")
+    for name, value in (("user.name", "Test"), ("user.email", "test@example.org"), ("commit.gpgsign", "false"),
+                        ("core.hooksPath", str(root / "hooks"))):
+        run("config", name, value)
+    (root / ".gitignore").write_text("extractions/.lock\nindex/\nhooks/\n")
+    run("add", ".gitignore", "markdown")
+    run("commit", "-q", "-m", "papers")
+    return run
+
+
+def in_git(repo, path):
+    return repo("show", f"HEAD:extractions/{path}")
+
+
+ZUNI = {"slug": "zuni", "name": "Zuni", "variants": []}
+ABO = {"slug": "abo", "name": "Abo", "variants": []}
+
+
+def test_commit_takes_the_chosen_extractions_and_only_their_lines(repo, root):
+    from corpus import extract, extract_commit
+    zuni = extract.run("smith2001a", QUESTION, ZUNI, [], reads=1)["id"]
+    out = extract_commit.commit("Zuni", subjects=["zuni"])
+    assert out["new"] == 1 and out["commit"] == repo("rev-parse", "HEAD").strip()
+    assert repo("status", "--porcelain") == ""
+
+    # Two more subjects of the same paper: only one is committed.
+    abo = extract.run("smith2001a", QUESTION, ABO, [], reads=1)["id"]
+    kirtland = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)["id"]
+    dry = extract_commit.commit(None, question="ages", subjects=["ab*"], dry_run=True)
+    assert dry["commit"] is None and dry["new"] == 1 and repo("log", "--format=%s").split("\n")[0] == "Zuni"
+    out = extract_commit.commit("Abo", question="ages", subjects=["ab*"])
+    assert out["extractions"] == {"ages/abo": {"new": 1, "changed": 0, "in_selection": 1, "status": {"current": 1}}}
+    index = in_git(repo, "smith2001a/index.md")
+    assert kirtland not in index and index.index(abo) < index.index(zuni)       # sorted, though committed later
+    assert "ages/kirtland" not in in_git(repo, "latest.json") and "ages/abo" in in_git(repo, "latest.json")
+    left = repo("status", "--porcelain", "-uall")
+    assert abo not in left and kirtland in left
+
+    # Once everything is in, git and the disk agree without further work.
+    extract_commit.commit("the rest", everything=True)
+    assert repo("status", "--porcelain") == ""
+    assert in_git(repo, "smith2001a/index.md") == (extract.DIR / "smith2001a" / "index.md").read_text()
+    assert extract_commit.commit("nothing", everything=True)["commit"] is None
+
+
+def test_commit_brings_statuses_up_to_date(repo, root):
+    from corpus import extract, extract_commit
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    extract_commit.commit("a read", everything=True)
+    path = root / "markdown" / "smith2001a.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("late Campanian", "late Santonian"), encoding="utf-8")
+    done = extract_commit.commit("marks", subjects=["kirtland"])
+    assert (done["new"], done["changed"]) == (0, 1)
+    assert json.loads(in_git(repo, f"smith2001a/{out['id']}/result.json"))["status"] == "stale"
+    assert "| stale |" in in_git(repo, "smith2001a/index.md")
+    assert repo("status", "--porcelain").split() == ["M", "markdown/smith2001a.md"]
+
+
+def test_commit_takes_only_the_chosen_struck_quotes(repo, root):
+    from corpus import extract, extract_commit
+    for subject in (SUBJECT, ABO):
+        out = extract.run("smith2001a", QUESTION, subject, [], reads=1)
+        extract.strike("smith2001a", out["id"], 1, "not an age")
+    extract_commit.commit("Abo", subjects=["abo"])
+    assert list(json.loads(in_git(repo, "smith2001a/struck.json"))) == ["ages/abo"]
+
+
+def test_commit_leaves_what_others_have_staged_and_committed(repo, root, monkeypatch):
+    from corpus import extract, extract_commit
+    extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    (root / "theirs.txt").write_text("staged by another session")
+    repo("add", "theirs.txt")
+    real, moved = extract_commit.build, []
+
+    def build(*args):
+        built = real(*args)
+        if not moved:                              # another session commits while this commit is prepared
+            moved.append(1)
+            (root / "other.txt").write_text("x")
+            repo("add", "other.txt")
+            repo("commit", "-q", "-m", "other", "--", "other.txt")
+        return built
+
+    monkeypatch.setattr(extract_commit, "build", build)
+    extract_commit.commit("mine", everything=True)
+    assert repo("log", "--format=%s").split() == ["mine", "other", "papers"]
+    assert "other.txt" in repo("ls-tree", "-r", "--name-only", "HEAD")
+    assert "theirs.txt" not in repo("ls-tree", "-r", "--name-only", "HEAD")
+    assert repo("status", "--porcelain") == "A  theirs.txt\n"
+
+
+def test_commit_refuses_without_a_selection_a_message_or_the_hook(repo, root):
+    from corpus import extract, extract_commit
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    with pytest.raises(extract.Problem):
+        extract_commit.commit("m")
+    with pytest.raises(extract.Problem):
+        extract_commit.commit(" ", everything=True)
+    hook = root / "hooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\ngit diff --cached --name-only | grep -q request.json && echo refused >&2 && exit 1\nexit 0\n")
+    hook.chmod(0o755)
+    with pytest.raises(extract.Problem, match="refused"):
+        extract_commit.commit("m", everything=True)
+    hook.unlink()
+    # A read still being made is named, not committed.
+    unfinished = extract.DIR / "smith2001a" / (out["id"] + "b")
+    unfinished.mkdir()
+    (unfinished / "request.json").write_text((extract.DIR / "smith2001a" / out["id"] / "request.json").read_text())
+    done = extract_commit.commit("m", everything=True)
+    assert done["unfinished"] == [f"extractions/smith2001a/{unfinished.name}"]
+    assert unfinished.name not in repo("ls-tree", "-r", "--name-only", "HEAD") + in_git(repo, "smith2001a/index.md")
+    # One that is in git already, its reads never finished, keeps its row.
+    repo("add", "extractions")
+    repo("commit", "-q", "-m", "by hand")
+    extract_commit.commit("m", everything=True)
+    assert unfinished.name in in_git(repo, "smith2001a/index.md") and repo("status", "--porcelain") == ""
