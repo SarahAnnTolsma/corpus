@@ -40,6 +40,12 @@ __pycache__/
 # corpus.manifest write lock
 manifest.json.lock
 
+# The physical books this checkout's owner holds (corpus.books), and its
+# write lock. Never part of the public repository; a private archive that
+# tracks books.json is unaffected.
+books.json
+books.json.lock
+
 # Reports the QC and audit scripts write at the root (regenerable). A
 # private archive that tracks one is unaffected, as below.
 TRANSLATION_AUDIT.md

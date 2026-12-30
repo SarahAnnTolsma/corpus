@@ -65,6 +65,7 @@ markdown/supplementary/{key}-{name}.md
 source_images/{key}/                page photos or scans to stitch into a PDF
 index/papers.db                     FTS5 index (scripts/index.py)
 manifest.json                       citation_key -> metadata (locked, atomic writes)
+books.json                          books you hold, in print or as files, and the cited works in each (`corpus books`; gitignored)
 .runtime/                           venv, caches (vision OCR per page), logs
 ```
 

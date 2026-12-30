@@ -87,7 +87,7 @@ BUILT_IN_ROWS = {
 # Sections of the command list, in pipeline order, by a command's first word.
 # A command whose first word is in none of them is listed under "Other".
 SECTIONS = [
-    ("Manifest and status", ("manifest", "status", "annotate")),
+    ("Manifest and status", ("manifest", "status", "annotate", "books")),
     ("Fetch papers", ("fetch", "bhl")),
     ("Intake", ("intake",)),
     ("Prepare PDFs", ("pdf",)),

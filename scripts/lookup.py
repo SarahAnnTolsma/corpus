@@ -19,8 +19,14 @@ similar titles below the acceptance threshold are listed as near misses.
 An entry copied from a paper carries that paper's errors, so read the
 candidates: no candidate is a claim that the paper is the same.
 
-Each key is reported with whether its PDF and markdown are held. Prints
-JSON; a DOI or entry nothing matches is a result (empty lists), not a failure.
+Each key is reported with whether its PDF and markdown are held, and
+"print": the physical books listed in books.json that hold it
+(`corpus books`), each with "where": "in print" or "held as a file". A
+reference also gets "possibly_in_print": books its
+matched keys' citations, or the entry itself, name (same ISBN, title, or
+series and volume) without the work being linked to them; check the shelf.
+Prints JSON; a DOI or entry nothing matches is a result (empty lists), not a
+failure.
 """
 from __future__ import annotations
 
@@ -29,6 +35,7 @@ import json
 import re
 import sys
 
+from corpus import books as B
 from corpus import passages
 from corpus.config import MD_DIR, PDF_DIR
 from corpus.manifest import load as manifest_load
@@ -54,11 +61,17 @@ def main() -> int:
     for key, entry in manifest.items():
         doi = entry.get("doi") or (entry.get("citation") or {}).get("doi")
         if doi:
-            by_doi.setdefault(normal(str(doi)), []).append(key)
+            by_doi.setdefault(normal(doi), []).append(key)
+
+    shelf = B.load()
 
     def held(key: str) -> dict:
-        return {"key": key, "pdf": (PDF_DIR / f"{key}.pdf").is_file(),
-                "markdown": not is_empty(MD_DIR / f"{key}.md")}
+        row = {"key": key, "pdf": (PDF_DIR / f"{key}.pdf").is_file(),
+               "markdown": not is_empty(MD_DIR / f"{key}.md")}
+        if shelf:
+            row["print"] = [{"book": bid, "how": how, "where": B.where(shelf[bid]), "label": B.label(shelf[bid])}
+                            for bid, how in B.held(shelf, key)]
+        return row
 
     results = []
     if args.reference:
@@ -72,7 +85,21 @@ def main() -> int:
                             "author": citation.get("author")})
                 row.pop("pdf", None)
                 row["pdf"] = held(row["key"])["pdf"]
-            results.append({"reference": entry, "candidates": rows})
+            result = {"reference": entry, "candidates": rows}
+            if shelf:
+                got = {p["book"] for row in rows if row["accepted"] for p in row.get("print", [])}
+                maybe = []
+                for row in rows:
+                    if row["accepted"]:
+                        maybe += [{"book": bid, "why": why, "key": row["key"], "where": B.where(shelf[bid]),
+                                   "label": B.label(shelf[bid])}
+                                  for bid, why in B.possible(shelf, row["key"], manifest[row["key"]])
+                                  if bid not in got]
+                got |= {m["book"] for m in maybe}
+                maybe += [{"book": bid, "why": why, "where": B.where(shelf[bid]), "label": B.label(shelf[bid])}
+                          for bid, why in B.for_reference(shelf, entry) if bid not in got]
+                result["possibly_in_print"] = maybe
+            results.append(result)
     if args.doi:
         con = passages.connect()
         passages.refresh(con)

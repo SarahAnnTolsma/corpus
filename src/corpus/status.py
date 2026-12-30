@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     manifest = manifest_load(track=False)
+    from corpus import books as B
+    shelf = B.load()
     if not manifest:
         print("manifest.json is empty or missing: run `corpus manifest refresh` first", file=sys.stderr)
         return 2
@@ -120,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.missing:
             ap.error("--markdown goes with --missing")
         shown = missing[:args.limit] if args.limit else missing
-        sys.stdout.write(annotations.render(manifest, shown, scope=", ".join(scope)))
+        sys.stdout.write(annotations.render(manifest, shown, scope=", ".join(scope), books=shelf))
         return 0
     print(f"Corpus status{' (' + ', '.join(scope) + ')' if scope else ''}")
     print(f"  bib entries        {len(in_bib):6d}"
@@ -144,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
         print("  indexed               -   no index yet: corpus index")
     print(f"  missing            {len(missing):6d}   {n_doi} with a DOI "
           "(corpus fetch unpaywall / oa-direct can try these)")
+    if shelf:
+        in_print = sum(1 for k in missing if B.held(shelf, k))
+        maybe = sum(1 for k in missing if not B.held(shelf, k) and B.possible(shelf, k, manifest[k]))
+        files = sum(1 for b in shelf.values() if B.is_file(b))
+        print(f"  books              {len(shelf):6d}   {len(shelf) - files} in print, {files} as files; "
+              f"{in_print} missing papers held in one, {maybe} possibly (corpus books)")
 
     if args.missing:
         shown = missing[:args.limit] if args.limit else missing
@@ -151,8 +159,10 @@ def main(argv: list[str] | None = None) -> int:
         for k in shown:
             e = manifest[k]
             tags = "".join(f"({a}) " for a in annotations.tags(e))
+            note = B.shelf_note(shelf, k, e) if shelf else ""
             print(f"  {k:<28} {str(e.get('year') or ''):>4}  {tags}{_label(e)}"
-                  + (f"  doi:{e['doi']}" if e.get("doi") else ""))
+                  + (f"  doi:{e['doi']}" if e.get("doi") else "")
+                  + (f"  [{note}]" if note else ""))
         if len(shown) < len(missing):
             print(f"  ... {len(missing) - len(shown)} more (--limit 0 for all)")
     return 0
