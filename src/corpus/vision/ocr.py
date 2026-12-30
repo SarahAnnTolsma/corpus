@@ -46,17 +46,18 @@ Rules:
 - Output the markdown body only — no preamble, no explanation."""
 
 
-def select_prompt(manifest: dict, key: str, extra_context: str = "") -> tuple[str, str]:
-    """Returns (prompt_text, prompt_id). prompt_id goes into the cache key.
+def select_prompt(extra_context: str = "", *, translate: bool = False) -> tuple[str, str]:
+    """Returns (prompt_text, prompt_id): transcription in the page's own
+    language, or OCR straight into English when `translate` is passed. Nothing
+    in the manifest changes the choice: a flag's free-text reason once did
+    ("CJK" in it), and Chinese papers came out in English with no original to
+    check. prompt_id goes into the cache key.
     extra_context is appended to the prompt text but does NOT change the
     prompt_id, so previously-cached successful pages stay cache-hit while
     pages without cache (e.g. content-filter failures) get the augmented
     prompt on the next API call."""
-    conv = manifest[key].get("conversion") or {}
-    if conv.get("vision_ocr_needed") and "CJK" in (conv.get("vision_ocr_reason") or ""):
-        text, pid = PROMPT_TRANSLATE, "translate-v1"
-    else:
-        text, pid = PROMPT_VERBATIM, "verbatim-v1"
+    text, pid = ((PROMPT_TRANSLATE, "translate-v1") if translate
+                 else (PROMPT_VERBATIM, "verbatim-v1"))
     if extra_context:
         text = text + "\n\nAdditional context: " + extra_context
     return text, pid

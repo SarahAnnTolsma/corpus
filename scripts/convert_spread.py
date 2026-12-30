@@ -156,7 +156,7 @@ async def main_async(args) -> int:
               file=sys.stderr)
         return 2
 
-    prompt_text, prompt_id = select_prompt(manifest, key, args.extra_context)
+    prompt_text, prompt_id = select_prompt(args.extra_context)
     cache_dir = CACHE_DIR / key
     cache_dir.mkdir(parents=True, exist_ok=True)
 
