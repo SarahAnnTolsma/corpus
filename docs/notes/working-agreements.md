@@ -24,6 +24,18 @@ A species record is dated by its holotype's horizon, not by the species' known r
 ### Never redirect output while the data repo is the working directory
 An unbalanced quote in an ad-hoc heredoc can write junk files into the data repo (for example into `references/`, with a trailing `"` in the filename), and the data agent then looks for a bug in its own scripts. Read data-repo files by absolute path without `cd`-ing there, send all redirects to the scratchpad, and prefer `python3 - <<'PY'` with explicit `open(..., 'w')` over shell `>`. No script in this repo writes to the data repo. A file in `references/` not matching `^[a-z][a-z0-9-]*\d{4}[a-z]?\.yml$` is invisible to the data repo's validator, so such junk goes unnoticed there.
 
+## Flags that override a check
+
+### Never pass an override flag for convenience
+`--accept`, `--force`, `--skip`, `--no-verify` and the like are decisions, each about one item someone has looked at. This is a firm rule from the archive's owner, set on 2026-12-27.
+- Run without the flag first, and read what was held back and why.
+- Use the flag only on an item that was held back, only for the reason given, and only after checking exactly what the check guards. A correct table says nothing about the prose around it.
+- Never put an override in a loop, a batch script or a default, and never pass it for items the tool did not question.
+- Say in the reply or commit message which checks were overridden and why. If there is no reason to write down, don't use the flag.
+- When building a tool, one flag overrides one check, and a check against losing content has no override.
+
+What happened: a loop passed `--accept` for every page of 24 papers. One of them (`li2018a` p. 6) had been held back; only its tables had been compared with the page, and four paragraphs were deleted.
+
 ## Review rules
 
 ### Vision fabrication: heightened review, not a prompt change

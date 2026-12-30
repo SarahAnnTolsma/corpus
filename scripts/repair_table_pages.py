@@ -16,11 +16,17 @@ and records the pages in the manifest's conversion notes.
 --judged           instead of --pages: every page holding a table the judge
                    calls damaged (runs the judge on all the paper's tables)
 --judge-model      for --judged: haiku or sonnet (default sonnet)
---accept PAGES     with --apply, write these pages even though a new table
-                   is still judged damaged (after looking at the page image)
+--accept PAGE REASON
+                   with --apply: the judge is wrong about this page's new
+                   table. One page each time, only a page an earlier run held
+                   back on the judge's verdict, and only the read it judged.
+                   REASON says what the page image shows; it is kept in the
+                   manifest (conversion.table_pages_accepted).
 
 A page whose new tables are still judged damaged is not written without
 --accept; it is listed, and the paper needs a person to look at that page.
+A page that would lose text or its table is never written, whatever the flags:
+move the text, or edit the markdown by hand.
 Only the text between a page's marker and the next is replaced, so edits to
 other pages survive. For a translated paper the pages are replaced in
 K.original.md and then translated again into K.md
@@ -31,16 +37,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import json
 import re
 import subprocess
 import sys
+import unicodedata
 from datetime import date
 from pathlib import Path
 
 from corpus import manifest, models, table_judge, tables
 from corpus.supplementary import resolve_parent
 from corpus.config import MD_DIR, SUPP_MD_DIR, VISION_CACHE, load_env
-from corpus.io import atomic_write_text
+from corpus.io import atomic_write_json, atomic_write_text
 from corpus.keys import nfc
 from corpus.pages import MARKER
 from corpus.pdf.render import page_turn, pdf_path, render_jpeg_file
@@ -107,13 +116,62 @@ def text_lost(new: str, old: str, layer: str) -> str | None:
     return None
 
 
+def _letters(text: str) -> str:
+    text = re.sub(r"\]\([^)]*\)|</?(?:sup|sub|span|i|b|em|strong)\b[^>]*>", "", text)
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKD", text).lower())
+
+
+def neighbour_text_dropped(new: str, old: str, elsewhere: str, own: str, beside: list[str]) -> list[str]:
+    """Sentences of the old page that the PDF prints on the page before or after
+    it, and that would stand nowhere once `new` replaces `old`. Marker files the
+    end of one page under the next one's marker, so replacing a table page
+    deleted them from 22 papers (li2018a lost four paragraphs; 2026-12-27)."""
+    after, own, beside = _letters(elsewhere) + "\n" + _letters(new), _letters(own), [_letters(b) for b in beside]
+    lost = []
+    prose = re.sub(r"(?m)^[ \t]*\|.*$", "", re.sub(r"<table.*?</table>", "", old, flags=re.S | re.I))
+    for sentence in re.split(r"(?<=[.;:。;])\s+|\n\s*\n", prose):
+        x = _letters(sentence)
+        if len(x) < (12 if re.search("[\u3040-\u9fff]", x) else 25):
+            continue
+        pieces = [x[i:i + 10] for i in range(0, len(x) - 9, 4)]
+        found = lambda text: sum(p in text for p in pieces) / len(pieces)      # noqa: E731
+        if found(after) < 0.5 and found(own) < 0.5 and max(map(found, beside), default=0) >= 0.6:
+            lost.append(sentence.strip())
+    return lost
+
+
+def read_id(markdown: str) -> str:
+    return hashlib.sha256(markdown.encode()).hexdigest()[:16]
+
+
+def accepted_pages(pairs: list[list[str]], held: dict, applying: bool) -> dict[int, str]:
+    """{page: reason} from --accept, or ValueError. An override is a decision
+    about one page someone looked at: passed for every page of 24 papers in a
+    loop, it switched the checks off where nothing had been questioned, and
+    text was deleted (2026-12-27)."""
+    out: dict[int, str] = {}
+    for page, reason in pairs:
+        if not page.isdigit():
+            raise ValueError(f"--accept takes one page and a reason, not {page!r}")
+        if not applying:
+            raise ValueError("--accept goes with --apply, after a dry run has held the page back")
+        if page not in held:
+            raise ValueError(f"p. {page}: no earlier run held this page back on the judge's verdict, so there is nothing to accept")
+        if len(reason.split()) < 4:
+            raise ValueError(f"p. {page}: say what the page image shows and why the judge is wrong, not {reason!r}")
+        if int(page) in out or reason.strip() in out.values():
+            raise ValueError(f"p. {page}: each page is accepted once, for its own reason")
+        out[int(page)] = reason.strip()
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", required=True)
     ap.add_argument("--pages")
     ap.add_argument("--judged", action="store_true")
     ap.add_argument("--judge-model", choices=("haiku", "sonnet"), default="sonnet")
-    ap.add_argument("--accept", default="")
+    ap.add_argument("--accept", nargs=2, action="append", default=[], metavar=("PAGE", "REASON"))
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     key = nfc(args.key)
@@ -129,6 +187,13 @@ def main() -> int:
         if not path.is_file() or not supplement:
             sys.exit(f"{key}: no markdown under this key or supplement name")
     text = path.read_text(encoding="utf-8")
+    cache_dir = VISION_CACHE / key / "table-pages"
+    held_file = cache_dir / "held.json"     # pages held back on the judge's verdict: {page: {read, judge, at}}
+    held_before = json.loads(held_file.read_text(encoding="utf-8")) if held_file.is_file() else {}
+    try:
+        accepted = accepted_pages(args.accept, held_before, args.apply)
+    except ValueError as error:
+        sys.exit(f"{key}: {error}")
     judge_model, think = (models.HAIKU, True) if args.judge_model == "haiku" else (models.SONNET, False)
     spent = 0.0
     if args.judged:
@@ -145,7 +210,6 @@ def main() -> int:
         return 0
     prompt, prompt_id = select_prompt(CONTEXT)
     prompt_id += "+tables-v1"
-    cache_dir = VISION_CACHE / key / "table-pages"
     cache_dir.mkdir(parents=True, exist_ok=True)
     load_env()
     import anthropic
@@ -162,6 +226,7 @@ def main() -> int:
         if follows != p + 1:
             for q in range(p + 1, min(follows or page_total + 1, page_total + 1)):
                 extra_layers[q] = doc[q - 1].get_textpage().get_text_bounded()
+    near = {p: [doc[q - 1].get_textpage().get_text_bounded() for q in (p - 1, p + 1) if 0 < q <= page_total] for p in pages}
     doc.close()
 
     async def read_all() -> dict[int, dict]:
@@ -187,8 +252,7 @@ def main() -> int:
                   for p, r in reads.items() if "error" not in r for t in tables.find(r["markdown"])]
     after = table_judge.judge_all(new_tables, models.SONNET) if new_tables else []
     spent += table_judge.spent(after)
-    accepted = set(page_spec(args.accept))
-    write, held = [], []
+    write, held, overruled = [], [], {}
     for page in pages:
         read, span = reads[page], page_span(text, page)
         if "error" in read or span is None:
@@ -203,8 +267,16 @@ def main() -> int:
             held.append(page)
             continue
         old = text[span[0]:span[1]]
-        if page not in accepted and (loss := text_lost(read["markdown"], old, layers[page])):
-            print(f"  p. {page}: NOT WRITTEN ({loss}: look at the page, then --accept {page} if the read is right)")
+        others = text[:span[0]] + text[span[1]:] + "\n".join(r["markdown"] for q, r in reads.items() if q != page and "error" not in r)
+        if dropped := neighbour_text_dropped(read["markdown"], old, others, layers[page], near[page]):
+            print(f"  p. {page}: NOT WRITTEN (text of the page beside it is filed here and would be deleted; move it to "
+                  f"its own page in {path.name}{' and in the translation' if translated else ''}, then run this again):")
+            for sentence in dropped:
+                print(f"      {sentence[:160]}")
+            held.append(page)
+            continue
+        if (loss := text_lost(read["markdown"], old, layers[page])):
+            print(f"  p. {page}: NOT WRITTEN ({loss}: look at the page; if the read is right, edit the markdown by hand)")
             held.append(page)
             continue
         verdicts = [v for v in after if v["page"] == page]
@@ -217,7 +289,20 @@ def main() -> int:
               + ("new tables: " + ", ".join(v["verdict"] for v in verdicts) if verdicts else "no table in the new read"))
         for v in bad:
             print(f"      STILL {v['verdict']}: {v['reason'][:240]}")
-        (held if bad and page not in accepted else write).append(page)
+        judged = [v["reason"] for v in bad]
+        if not bad:
+            held_before.pop(str(page), None)
+        elif page in accepted and held_before[str(page)]["read"] == read_id(read["markdown"]):
+            overruled[page] = {"reason": accepted[page], "judge": judged, "at": date.today().isoformat()}
+            held_before.pop(str(page), None)
+        else:
+            if page in accepted:
+                print("      NOT ACCEPTED: the read has changed since the run that held it back; look again at what the judge says now")
+            held_before[str(page)] = {"read": read_id(read["markdown"]), "judge": judged, "at": date.today().isoformat()}
+            held.append(page)
+            continue
+        write.append(page)
+    atomic_write_json(held_file, held_before)
     print(f"{key}: {len(write)} pages to write, {len(held)} held back {held if held else ''}; spent ${spent:.2f}")
     if not args.apply:
         print("dry run: --apply writes the pages")
@@ -234,6 +319,8 @@ def main() -> int:
                 else m[key].setdefault("conversion", {}))
         conv["notes"] = "; ".join(x for x in (conv.get("notes"), note) if x)
         conv["table_pages_repaired"] = sorted(set(conv.get("table_pages_repaired") or []) | set(write))
+        if overruled:
+            conv["table_pages_accepted"] = {**(conv.get("table_pages_accepted") or {}), **{str(p): o for p, o in overruled.items()}}
         if turned := {p for p in write if turns[p]}:
             conv["turned_pages"] = sorted(set(conv.get("turned_pages") or []) | turned)
         if held:

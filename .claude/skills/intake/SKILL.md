@@ -328,9 +328,12 @@ since a repair changes the source text:
   (`corpus page image --key K --page N`) and the judge's reason: the judge
   sees one table and its page, so a line printed just above a table, or a
   table continued from the previous page, can read as "missing". If the read
-  is right, `--accept N`; if one cell is wrong, correct it in the cached read
-  (`.runtime/cache/vision/KEY/table-pages/`) and `--accept N`. If it cannot be
-  made right, leave it: the manifest keeps the page in
+  is right, `--apply --accept N "what the page image shows"`, one page at a
+  time and never in a loop; it takes only a page an earlier run held back. If
+  one cell is wrong, correct it in the cached read
+  (`.runtime/cache/vision/KEY/table-pages/`) and do the dry run again. A page
+  held back because text or a table would be lost cannot be accepted: move the
+  text it names, or edit the markdown by hand. If it cannot be made right, leave it: the manifest keeps the page in
   `conversion.table_pages_unresolved`, `corpus extract run` (which refuses a
   paper whose damaged pages nobody has tried to repair) names those pages
   in every result for the paper, and you list them, with the judge's reason,

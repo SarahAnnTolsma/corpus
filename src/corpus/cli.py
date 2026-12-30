@@ -160,7 +160,10 @@ def run_script(name: str, args: list[str]) -> int:
         runpy.run_path(str(path), run_name="__main__")
     except SystemExit as e:
         code = e.code
-        return code if isinstance(code, int) else (0 if code is None else 1)
+        if code is None or isinstance(code, int):
+            return code or 0
+        print(code, file=sys.stderr)        # sys.exit("why"): Python prints it only when nothing catches it
+        return 1
     return 0
 
 
