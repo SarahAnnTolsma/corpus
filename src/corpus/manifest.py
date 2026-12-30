@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import fcntl
 import json
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -175,6 +176,29 @@ FAILED_SUFFIXES = ("_no_match", "_no_oa", "_failed", "_error", "_not_found",
 def failed_source(source: str | None) -> bool:
     """True when acquisition.source records a failed fetch rather than a PDF."""
     return bool(source) and source.endswith(FAILED_SUFFIXES)
+
+
+# Old DOIs can hold "<...>" (10.1130/0091-7613(1987)15<896:SQGATK>2.3.CO;2).
+CITED_DOI = re.compile(r"10\.\d{4,9}/(?:[^\s\"<>]|<[^\s<>]*>)+")
+
+
+def recorded_doi(entry: dict) -> str | None:
+    """The DOI the bib gives the entry, lower-cased, or None."""
+    doi = str(entry.get("doi") or (entry.get("citation") or {}).get("doi") or "").strip().lower()
+    return doi or None
+
+
+def cited_doi(entry: dict) -> str | None:
+    """The DOI in the citation intake recorded for a paper the bib does not have
+    (acquisition.acquired_for), lower-cased, or None. The bib's own DOI, where
+    there is one, is the better evidence: ask recorded_doi() first."""
+    found = CITED_DOI.search(acquisition(entry).get("acquired_for") or "")
+    if not found:
+        return None
+    doi = found.group(0).rstrip(".,;").lower()
+    while doi.endswith(")") and doi.count(")") > doi.count("("):   # "(doi: 10.1234/abc)"
+        doi = doi[:-1].rstrip(".,;")
+    return doi
 
 
 def conversion(entry: dict) -> dict:

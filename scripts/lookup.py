@@ -4,7 +4,8 @@
 Find the paper for a DOI (`corpus lookup --doi 10.1234/abc [--doi ...]`).
 
 Two sources, both reported:
-- the manifest: keys whose citation carries the DOI;
+- the manifest: keys whose citation carries the DOI, the citation intake
+  recorded for a paper not in the bib (acquisition.acquired_for) included;
 - the text: papers that print the DOI, from the passage index, with the PDF
   page of each occurrence. A DOI on a paper's first two pages is taken as the
   paper's own ("own_doi"); one printed later is a citation of another work.
@@ -31,7 +32,7 @@ import sys
 
 from corpus import passages
 from corpus.config import MD_DIR, PDF_DIR
-from corpus.manifest import load as manifest_load
+from corpus.manifest import cited_doi, load as manifest_load, recorded_doi
 from corpus.pages import is_empty
 
 
@@ -52,7 +53,7 @@ def main() -> int:
     manifest = manifest_load()
     by_doi: dict[str, list[str]] = {}
     for key, entry in manifest.items():
-        doi = entry.get("doi") or (entry.get("citation") or {}).get("doi")
+        doi = recorded_doi(entry) or cited_doi(entry)
         if doi:
             by_doi.setdefault(normal(str(doi)), []).append(key)
 
