@@ -74,17 +74,19 @@ def main() -> int:
     by_kind: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     missing: list[str] = []
     examined: list[str] = []
+    empty: set[str] = set()          # no table, and no caption whose table the converter dropped
     for key in keys:
         path = MD_DIR / f"{key}.original.md"
         if not path.is_file():
             path = MD_DIR / f"{key}.md"
-        tool = ((entries.get(key) or {}).get("conversion") or {}).get("tool")
+        record = (entries.get(key) or {}).get("conversion") or {}
         if not path.is_file():
-            # a supplement, addressed as {parent}-{name}
+            # a supplement, addressed as {parent}-{name}: its record is on the parent
             path = SUPP_MD_DIR / f"{key}.md"
             parent = resolve_parent(key, entries.keys())
             if parent:
-                tool = ((entries[parent[0]].get("supplementary") or {}).get(parent[1]) or {}).get("tool")
+                record = (entries[parent[0]].get("supplementary") or {}).get(parent[1]) or {}
+        tool = record.get("tool")
         if not path.is_file():
             missing.append(key + ("" if key in entries else " (not a key or supplement)"))
             continue
@@ -92,6 +94,10 @@ def main() -> int:
         text = path.read_text(encoding="utf-8", errors="replace")
         found = tables.find(text)
         totals["papers with tables"] += bool(found)
+        if not found and not tables.captions_without_table(text):
+            empty.add(key)
+        elif not found:
+            totals["papers with a table caption but no table"] += 1
         for table in found:
             totals["tables"] += 1
             what = tables.kind(table)
@@ -111,7 +117,7 @@ def main() -> int:
             flagged.append({"key": key, "page": table["page"], "kind": what, "signs": marks, "tool": tool,
                             "rows": len(table["rows"]), "characters": table["end"] - table["start"],
                             "opens": " | ".join(table["rows"][0])[:120],
-                            "table_check": ((entries.get(key) or {}).get("conversion") or {}).get("table_check")})
+                            "table_check": record.get("table_check")})
     if missing:
         print(f"no markdown for {len(missing)} of the keys given: " + ", ".join(missing[:40])
               + (" ..." if len(missing) > 40 else ""), file=sys.stderr)
@@ -129,26 +135,31 @@ def main() -> int:
     print(f"\npages holding a table with a serious sign: {sum(len(p) for p in pages.values())} in {len(pages)} papers")
     print(f"\nworst {args.top} papers (tables with a serious sign, pages):")
     for key, count in serious.most_common(args.top):
-        # the row's own tool: a supplement has no manifest entry of its own
-        tool = next((row.get("tool") for row in flagged if row["key"] == key), None)
+        # the row's own tool and check: a supplement has no manifest entry of its own
+        row = next(row for row in flagged if row["key"] == key)
+        tool = row["tool"]
         # what a judge has already said of this paper's tables: the signs are printed whether or not it passed them
-        check = ((entries.get(key) or {}).get("conversion") or {}).get("table_check") or {}
+        check = row["table_check"] or {}
         said = f"   judged: {check['action']} ({check.get('at', '')})" if check.get("action") else "   not judged"
         print(f"  {key:<28} {count:>4} tables on {len(pages[key]):>3} pages   {tool}{said}")
     verdicts = judged(to_judge, args.judge_model) if to_judge else []
     if args.judge_all:
-        record_checks(examined, verdicts, args.judge_model)
+        bare = {k for k in examined if k not in empty} - {item["key"] for item in to_judge}
+        record_checks([k for k in examined if k not in bare], verdicts, args.judge_model, empty)
+        if bare:
+            print(f"\nnot recorded, no table could be judged (a caption without its table, or no page number): {', '.join(sorted(bare))}")
     if args.json:
         Path(args.json).write_text(json.dumps({"flagged": flagged, "verdicts": verdicts} if verdicts else flagged,
                                               ensure_ascii=False, indent=1), encoding="utf-8")
     return 1 if any(v["verdict"] in ("damaged", "error", "unclear") for v in verdicts) else 0
 
 
-def record_checks(keys: list[str], verdicts: list[dict], which: str) -> None:
+def record_checks(keys: list[str], verdicts: list[dict], which: str, empty: set[str] = frozenset()) -> None:
     """Every table of these papers has been judged: write the outcome to
     conversion.table_check (a supplement's to its record on the parent), which
     `corpus report outstanding` reads. "clean", or "damaged pages found" with
-    the pages, until `corpus repair table-pages` repairs them."""
+    the pages, until `corpus repair table-pages` repairs them. "no tables" for
+    the papers in `empty`: nothing was judged, because the markdown has none."""
     from datetime import date
     bad: dict[str, set[int]] = collections.defaultdict(set)
     for v in verdicts:
@@ -164,10 +175,12 @@ def record_checks(keys: list[str], verdicts: list[dict], which: str) -> None:
                       else m[key].setdefault("conversion", {}))
             check = {"at": date.today().isoformat(), "action": "damaged pages found" if bad[key] else "clean",
                      "by": f"qc tables --judge-all ({which})"}
+            if key in empty:
+                check = {"at": check["at"], "action": "no tables", "by": "qc tables"}
             if bad[key]:
                 check["damaged_table_pages"] = sorted(bad[key])
             earlier = (record.get("table_check") or {}).get("action")
-            if bad[key] or earlier in (None, "clean", "damaged pages found"):
+            if bad[key] or earlier in (None, "clean", "no tables", "damaged pages found"):
                 record["table_check"] = check           # a clean result leaves "pages repaired", "held", ... as recorded
     manifest.update(write)
 
