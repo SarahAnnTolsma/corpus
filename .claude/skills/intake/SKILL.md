@@ -253,6 +253,13 @@ Run `convert_vision.py` — it reads `vision_ocr_needed=True` flags and processe
 ./.runtime/venv/bin/python scripts/convert_vision.py
 ```
 
+It transcribes in the paper's own language, whatever the flag's reason says
+(translation is §8), and prints the prompt it uses before the first page.
+`--translate` OCRs straight into English and keeps no original: don't use it
+at intake. **For a batch with Chinese, Japanese or Korean papers, convert the
+shortest one first and read a few lines of its markdown** (the right language,
+the title and formation names as printed) before starting the rest.
+
 Without `--key` it skips keys whose `conversion.tool` is already `claude-vision`, even when flagged. For a replacement re-OCR (a new PDF, or after `/extract-pages`) pass `--key {key} --force`: the cache key does not include page content, and `--force` re-OCRs the pages and replaces their cache entries. Check the "Vision-OCR candidates: N" count against the keys you expected.
 
 **Then audit the vision output against the PDF's own text layer** whenever the

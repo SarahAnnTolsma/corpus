@@ -72,7 +72,7 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
                       manifest: dict, key: str,
                       extra_context: str = "",
                       pages: list[int] | None = None,
-                      force: bool = False) -> dict:
+                      force: bool = False, translate: bool = False) -> dict:
     """OCR one PDF (all pages, or just `pages`), write markdown, return summary.
 
     `pages` is a 1-indexed list restricting which pages are rendered and sent.
@@ -89,7 +89,7 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
     pdf_path = PDF_DIR / f"{key}.pdf"
     cache_dir = CACHE_DIR / key
     cache_dir.mkdir(parents=True, exist_ok=True)
-    prompt_text, prompt_id = select_prompt(manifest, key, extra_context)
+    prompt_text, prompt_id = select_prompt(extra_context, translate=translate)
 
     # Open once, count pages, render uncached pages serially, close.
     doc = pdfium.PdfDocument(pdf_path)
@@ -194,6 +194,10 @@ async def main_async(args) -> int:
     print(f"  model:       {args.model}")
     print(f"  concurrency: {args.concurrency}")
     print(f"  dpi:         {args.dpi}")
+    prompt_id = select_prompt(translate=args.translate)[1]
+    print(f"  prompt:      {prompt_id} ("
+          + ("translates into English; no original is kept" if args.translate
+             else "transcribes in the original language") + ")")
     if scoped_pages:
         print(f"  pages:       {compact_pages(scoped_pages)} "
               f"({len(scoped_pages)} of the PDF)")
@@ -210,7 +214,8 @@ async def main_async(args) -> int:
         try:
             s = await ocr_one_pdf(client, sem, args.model, args.dpi,
                                   manifest, k, args.extra_context,
-                                  pages=scoped_pages, force=args.force)
+                                  pages=scoped_pages, force=args.force,
+                                  translate=args.translate)
         except Exception as e:
             print(f"  ! {k}: {e}")
             continue
@@ -268,6 +273,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--key", type=key_arg, action="append", default=[])
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--translate", action="store_true",
+                    help="OCR Chinese/Japanese/Korean pages straight into English instead of "
+                         "transcribing them. Leaves no original text to check names against: "
+                         "the normal route is transcription, then convert_translate.py")
     ap.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY)
     ap.add_argument("--dpi", type=int, default=DEFAULT_DPI)
     ap.add_argument("--model", default=DEFAULT_MODEL)
