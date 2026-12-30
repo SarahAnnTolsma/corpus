@@ -580,6 +580,10 @@ GSA_STAMP_RE = re.compile(
 OUP_STAMP_RE = re.compile(
     r"[ \t]*Downloaded from (?:https?://)?academic\.oup\.com/\S+"
     r" by [^\n]{1,200}? on \d{1,2} [A-Z][a-z]+ \d{4}")
+# Per-page GeoScienceWorld download stamp, with the reader's name; same gates.
+GSW_STAMP_RE = re.compile(
+    r"[ \t]*Downloaded from (?:https?://)?pubs\. ?geoscienceworld\.org/\S+"
+    r" by [^\n]{1,200}? on \d{1,2} [A-Z][a-z]+ \d{4}")
 
 
 def strip_gsa(text: str) -> tuple[str, list[str]]:
@@ -635,6 +639,36 @@ def strip_hal(text: str) -> tuple[str, list[str]]:
     new_text = "\n\n".join(blocks[:lo] + blocks[hi:]).lstrip("\n")
     if new_text and not new_text.endswith("\n"):
         new_text += "\n"
+    return new_text, [" ".join(b.split())[:90] for b in removed]
+
+
+# Cambridge Journals (journals.cambridge.org) download cover, 2010-2016: the
+# journal heading, its URL, "Additional services for ...", the email-alert and
+# subscription links and "Request Permissions". Marker can file the last one
+# under page 2. The title, authors, issue, DOI and "How to cite" lines are
+# kept. Gated on the services line; only blocks near the head are removed.
+CJO_GATE = re.compile(r"^#*\s*\**Additional services for\b", re.IGNORECASE)
+CJO_URL_RE = re.compile(r"^http://journals\.cambridge\.org/[A-Z]+$")
+CJO_COVER_RE = [CJO_GATE, CJO_URL_RE] + [re.compile(p) for p in [
+    r"^Email alerts: Click here\s+Subscriptions: Click here",
+    r"^\**Request Permissions\s*:\**\s*Click here$",
+    r"^Downloaded from http://journals\.cambridge\.org/\S+ IP address:",
+]]
+CJO_BLOCKS = 25
+
+
+def strip_cambridge_cover(text: str) -> tuple[str, list[str]]:
+    """Remove the Cambridge Journals cover lines. Returns (new_text, removed_previews)."""
+    blocks = text.split("\n\n")
+    head = [b.strip() for b in blocks[:CJO_BLOCKS]]
+    if not (any(CJO_GATE.search(b) for b in head) and any(CJO_URL_RE.search(b) for b in head)):
+        return text, []
+    drop = {i for i, b in enumerate(head) if any(r.search(b) for r in CJO_COVER_RE)}
+    url = next(i for i, b in enumerate(head) if CJO_URL_RE.search(b))
+    if url and re.match(r"^#+\s*\**[^\n]+$", head[url - 1]):
+        drop.add(url - 1)  # the journal's name, as a heading
+    removed = [head[i] for i in sorted(drop)]
+    new_text = "\n\n".join(b for i, b in enumerate(blocks) if i not in drop)
     return new_text, [" ".join(b.split())[:90] for b in removed]
 
 
@@ -1563,6 +1597,8 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     n_watermark += n_gsa
 
     # Oxford University Press per-page download stamp (self-gating).
+    text, n_gsw = GSW_STAMP_RE.subn("", text)
+    n_watermark += n_gsw
     text, n_oup = OUP_STAMP_RE.subn("", text)
     n_watermark += n_oup
 
@@ -1584,6 +1620,8 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     text, gsa_removed = strip_gsa(text)
     # HAL deposit cover (hal.science / archives-ouvertes.fr).
     text, hal_removed = strip_hal(text)
+    # Cambridge Journals (journals.cambridge.org) download cover.
+    text, cjo_removed = strip_cambridge_cover(text)
     # NMGS (nmgs.nmt.edu) guidebook download cover.
     text, nmgs_removed = strip_nmgs(text)
     # JSTOR Early Journal Content cover.
@@ -1631,7 +1669,7 @@ def strip_file(text: str) -> tuple[str, list[str], int]:
     # A removed cover or blank page keeps its page marker: the PDF still has the page.
     new_text = restore_dropped(original, new_text)
     return (new_text,
-            bhl_removed + tf_removed + rs_removed + gsa_removed + hal_removed + nmgs_removed + ejc_removed + eper_removed + umi_removed + zora_removed
+            bhl_removed + tf_removed + rs_removed + gsa_removed + hal_removed + cjo_removed + nmgs_removed + ejc_removed + eper_removed + umi_removed + zora_removed
             + ddd_removed + esch_removed + peabody_removed + sd_removed + amgh_removed
             + freelib_removed
             + ebsco_removed
