@@ -60,7 +60,7 @@ from corpus.io import atomic_write_text
 from corpus.io import jsonl_append
 from corpus.pages import is_empty as md_is_empty, strip as strip_markers
 from corpus.translate import (CACHE_DIR, CJK_LANGS, MAX_CHARS_PER_CHUNK, MAX_CHARS_PER_CHUNK_CJK,
-                              assemble, chunk_cache_key, chunk_plan)
+                              assemble, chunk_cache_key, chunk_plan, drop_working_notes, working_notes)
 from corpus.pages import write_markdown
 # Sonnet for every language. Haiku 5.5 left most paragraphs of a German paper
 # untranslated while reporting end_turn, and swapped printed taxon names
@@ -283,6 +283,10 @@ def clean_chunk_opening(src: str, tr: str) -> tuple[str, list[str]]:
     paras, restart = drop_false_start(paras, src)
     if restart:
         notes.append(f"dropped a discarded first attempt ending {restart!r}")
+    cleaned, dropped = drop_working_notes("\n\n".join(paras), src)
+    if dropped:
+        paras = cleaned.split("\n\n")
+        notes.append(f"dropped {len(dropped)} paragraph(s) of working notes, from {dropped[0][:60]!r}")
     if not s.startswith(("#", "---")):
         while paras:
             p = paras[0].strip()
@@ -520,6 +524,9 @@ async def translate_one(client, sem, model: str, key: str, manifest: dict,
             cleaned, notes = clean_chunk_opening(chunks[i], r["translated"])
             for n in notes:
                 print(f"  ~ {key}: chunk {i}: {n}")
+            if working_notes(cleaned, chunks[i]):
+                print(f"  ! {key}: chunk {i} still holds the model's working notes: read it, or "
+                      f"`corpus convert retranslate --key {key} --pages ... --fresh --apply`")
             pieces[i] = cleaned
         in_tok += r["input_tokens"]; out_tok += r["output_tokens"]
         c_read += r["cache_read"]; c_write += r["cache_write"]

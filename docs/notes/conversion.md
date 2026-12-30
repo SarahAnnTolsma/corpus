@@ -532,6 +532,15 @@ The translator works a page at a time and completes a cut sentence by guessing. 
 ### A page that fills only part of the sheet is read at half size
 In `riccardi1980a` each scanned book page sits in one corner of a blank sheet. The renderer scales the whole sheet, so the text reached the model at about half the size available, and it misread names (*Clamodosaurus* for *Clasmodosaurus*, *Foramides* for *Potamides*) with no warning. Look at a page image before a long vision run; if the page does not fill it, crop to the paper, enlarge to the maximum edge and write the reads into the vision cache, then rebuild with `convert vision --key K`. Charts printed sideways also have to be turned upright first: unturned they come back empty, or filled with invented names.
 
+### Japanese place names: the translator guesses the reading, differently from page to page
+Hokkaido names came out several ways in one paper (`nagao1962z`,
+`takahashi2003z`, 2026-12-29): 安平志内 as Anpeshinai, Anpeishinai and
+Appeshinai (printed: Abeshinai), 西知良志内 as Nishichirarushinai (printed:
+Nishichirashinai), 敏音知 as Binonchi (printed: Pinneshiri). Formation names
+are built on them, so a search misses. List every spelling in the translation
+(`grep -oE`, `sort | uniq -c`) and settle each from the paper's own English
+abstract, figures or summary. Do not change the author's English pages.
+
 ### Chinese translations drop 上/下 from formation names
 上沙溪庙组 / 下沙溪庙组 are the Upper and Lower Shaximiao Formations, separate units; the translator can render them as bare "Shaximiao Formation", turn 底部 ("base") into "lower part", or invent forms ("Shangxiamiao", "Xiasha Stream Formation"). The same papers show transliteration slips in place names (七克台 as "Qike" for Qiketai, 七里峡 as "Qilixi" for Qilixia), wrong ages and a paper's own genus mistranslated. Before citing a horizon from a translated Chinese paper, check the unit name against the text layer (`pypdfium2`, grep the Chinese), and grep translations for bare "Shaximiao Formation" next to a place name. A corpus check can count 上/下沙溪庙组 and 上/下禄丰组 in every Chinese text layer against the English; other 上/下 pairs need the same check.
 Spanish *miembro* is both "limb" and "member": grep Spanish translations for limb/leg next to a formation name ("the hind limb of the Bajo Barreal Formation" for *miembro inferior*, the lower member).
@@ -809,6 +818,20 @@ but a 20-character chunk is too short for the length test to flag. After
 translating a paper with many blank or image-only pages, grep the result
 for `^thinking `, `<invoke`, `I apologize` and `[Translation]`, and read
 any chunk `--verbose` lists far above 1.0, however short.
+
+## Formation names in Russian translations: count them against the original (2026-12-24)
+
+The translator turned баинширэинская свита (Bayanshiree Formation) into
+"Bayshin-Tsav Formation", a locality name, in two of three papers: once in a
+holotype's horizon, once in a figure caption. It also spelled the unit up to
+14 ways in one paper. Before committing a translation, count each formation and
+stage name per page in the original and the English, and read every page where
+the counts differ. Vision OCR of the Russian also misspells the unit
+(баиншираэинская, баиншарэинская) where the scan's own text layer is right.
+
+A sideways presence/absence table can also pass the table judge with wrong
+cells: four of 81 in stankevich1980a. Turn the page upright and compare each
+row, and check it against the text, which often says where a species occurs.
 
 ## A wide distribution chart the table repair cannot read: by hand, checked by its own summary (2026-12-18)
 

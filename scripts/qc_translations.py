@@ -26,7 +26,11 @@ This script checks three things per key:
      source is itself bilingual (captions printed as `中文［English］`), a
      correct translation drops one half and comes in short, so read a flagged
      chunk's head and tail before re-running anything.
-  3. **Model artefacts**: false starts ("Wait, I need to...", "Let me redo"),
+  3. **Working notes** (`note(p. N)`): the model's remarks to itself left in
+     the text: a piece of the source followed by an arrow the source does not
+     print, a bare "Translation:", talk about the task
+     (`corpus.translate.is_working_note`, which the translator also uses to
+     drop them), and false starts ("Wait, I need to...", "Let me redo"),
      refusal and failure markers, and lines of untranslated source script.
 
   4. **Per page, without relying on wording** (pages paired by their markers):
@@ -61,7 +65,7 @@ from corpus.manifest import load as manifest_load
 from corpus.pages import MARKER, strip
 from corpus.quotes import folded
 from corpus.translate import (CACHE_DIR, CJK_LANGS, MAX_CHARS_PER_CHUNK, MAX_CHARS_PER_CHUNK_CJK,
-                              chunk_cache_key, chunk_plan)
+                              chunk_cache_key, chunk_plan, working_notes)
 
 OUTPUT_CAP = 8190  # entries without stop_reason: max_tokens=8192, minus slack
 RATIO_FLOOR = 0.75  # chunk ratio as a fraction of the file's median
@@ -243,6 +247,11 @@ def audit_key(key: str, src_lang: str | None, verbose: bool) -> dict:
     if src_chars > 400:
         res["flags"].append(f"source-script({src_chars})")
 
+    src_pages = dict(split_pages(body))
+    tr_pages = split_pages(translated) if src_pages else []
+    for page, text in tr_pages or [(None, translated)]:
+        if working_notes(text, src_pages.get(page, body)):
+            res["flags"].append(f"note(p. {page})" if page is not None else "note")
     res["flags"] += page_flags(body, translated, CJK_EXPANSION_FALLBACK)
     entries = cache_entries(key)
     res["chunks"] = len(entries)
