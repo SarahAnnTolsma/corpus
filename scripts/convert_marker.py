@@ -13,12 +13,23 @@ and is left to torch elsewhere.
 Default flow:
   - filter manifest for PDFs not yet marker-converted (by `conversion.tool`)
   - symlink them into a temp staging dir
-  - run `marker stage_dir --output_dir raw_outputs --workers N --disable_ocr`
+  - run `marker stage_dir --output_dir raw_outputs --workers N --disable_ocr`,
+    ordinary papers together, a long or oversized PDF on its own (see "Memory")
   - move per-key outputs into markdown/{key}.md (image extraction is off)
   - update manifest.conversion (locked commit)
 
 Keys flagged for vision OCR (conversion.vision_ocr_needed) are skipped
 unless --force: marker would replace their conversion block and the flag.
+
+Memory. marker's memory grows with the document and with the size its pages
+are drawn at, and a run that outgrows the machine does not fail: it swaps for
+hours. So a PDF over PART_PAGES pages is converted in parts, each in its own
+process, and joined; pages stored larger than a printed page (a scan at three
+times its size) are drawn at a lower DPI, to the same number of pixels; and
+every run is watched (corpus.memguard) and stopped when its footprint passes
+--memory-limit or it stalls. A stopped batch keeps its finished papers and
+goes on one paper at a time; a stopped paper is tried again in smaller parts,
+then reported as an error. Never judge a worker's memory by `ps` RSS.
 
 Run from project root with the venv:
   ./.runtime/venv/bin/python scripts/convert_marker.py [--workers 1] [--ocr]
@@ -33,12 +44,13 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import statistics
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from corpus import memguard
 from corpus.progress import clear_progress, set_progress
 from corpus.supplementary import SUPP_PDF_DIR, SUPP_MD_DIR, resolve_parent, supp_record
 from corpus.config import PDF_DIR, MD_DIR, RUNTIME
@@ -54,30 +66,31 @@ from corpus.pages import from_marker_output, is_empty as md_is_empty
 _MARKER_PROG_RE = re.compile(rb"Processing PDFs:\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)")
 
 
-def _run_marker_streaming(cmd, env, job_note=""):
-    """Run marker, tee its output through to our stderr (so the native tqdm
-    bar still streams to the terminal / background-task log) while parsing
-    the N/M PDF count to drive the progress sentinel. Returns returncode."""
-    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
-    buf = b""
-    last = -1
-    try:
-        for chunk in iter(lambda: proc.stdout.read(256), b""):
-            sys.stderr.buffer.write(chunk)
-            sys.stderr.buffer.flush()
-            buf = (buf + chunk)[-4096:]  # bounded rolling window
-            m = None
-            for m in _MARKER_PROG_RE.finditer(buf):
-                pass  # keep only the last match in the window
-            if m:
-                cur, tot = int(m.group(1)), int(m.group(2))
-                if cur != last:
-                    last = cur
-                    set_progress("marker", cur, tot, note=job_note)
-    finally:
-        proc.stdout.close()
-    return proc.wait()
+PART_PAGES = 60          # a longer PDF is converted in parts of at most this many pages
+MIN_PART_PAGES = 8       # a stopped part is halved down to about this
+PAGE_LONG_SIDE = 792.0   # points: a letter page. Larger pages are drawn at a lower DPI
+OVERSIZE = 1.5           # ... from this many times that size
+LOWRES_DPI, HIGHRES_DPI, HIGHRES_DPI_LOW_MEMORY = 72, 192, 120
+
+
+def _run_marker_streaming(cmd, env, job_note="", limit=None) -> memguard.Result:
+    """Run marker under the memory guard, tee its output through to our stderr
+    (so the native tqdm bar still streams to the terminal / background-task
+    log) and parse the N/M PDF count to drive the progress sentinel."""
+    state = {"buf": b"", "last": -1}
+
+    def on_output(chunk: bytes) -> None:
+        sys.stderr.buffer.write(chunk)
+        sys.stderr.buffer.flush()
+        state["buf"] = (state["buf"] + chunk)[-4096:]  # bounded rolling window
+        found = _MARKER_PROG_RE.findall(state["buf"])
+        if found and int(found[-1][0]) != state["last"]:
+            state["last"] = int(found[-1][0])
+            set_progress("marker", state["last"], int(found[-1][1]), note=job_note)
+
+    return memguard.run(cmd, env=env, limit=limit, on_output=on_output)
+
+
 TMP_DIR = RUNTIME / "tmp"
 LOG = RUNTIME / "logs" / "marker.jsonl"
 
@@ -100,6 +113,111 @@ def default_torch_device() -> str | None:
     if sys.platform == "darwin" and platform.machine() == "arm64":
         return "mps"
     return None
+
+
+def pdf_shape(path: Path) -> tuple[int, float]:
+    """(pages, the median page's long side in points): one fold-out map in an
+    ordinary paper must not lower the DPI of its text pages."""
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(path)
+    try:
+        sides = [max(doc.get_page_size(i)) for i in range(len(doc))]
+        return len(doc), statistics.median(sides) if sides else 0.0
+    finally:
+        doc.close()
+
+
+def dpi_scale(long_side: float) -> float:
+    """1 for ordinary pages; below 1 for pages stored larger than a printed page."""
+    if long_side <= PAGE_LONG_SIDE * OVERSIZE:
+        return 1.0
+    return PAGE_LONG_SIDE / long_side
+
+
+def page_parts(pages: int, size: int) -> list[tuple[int, int]]:
+    """0-based inclusive page ranges of near-equal length, none longer than size."""
+    n = max(1, -(-pages // size))
+    cuts = [pages * i // n for i in range(n + 1)]
+    return [(a, b - 1) for a, b in zip(cuts, cuts[1:])]
+
+
+def marker_command(stage_dir: Path, output_dir: Path, *, workers: int = 1, ocr: bool = False,
+                   low_memory: bool = False, scale: float = 1.0,
+                   pages: tuple[int, int] | None = None) -> list[str]:
+    cmd = [
+        marker_bin(), str(stage_dir),
+        "--output_dir", str(output_dir),
+        "--workers", str(workers),
+        "--output_format", "markdown",
+        "--paginate_output",                 # page separators, turned into page markers
+        "--disable_image_extraction",
+        "--disable_ocr_math",
+        "--lowres_image_dpi", str(max(1, round(LOWRES_DPI * scale))),
+        "--max_tasks_per_worker", "25",
+    ]
+    if not ocr:
+        cmd.append("--disable_ocr")
+    if low_memory:
+        cmd += [
+            "--layout_batch_size", "2",
+            "--detection_batch_size", "2",
+            "--recognition_batch_size", "8",
+            "--table_rec_batch_size", "2",
+            "--ocr_error_batch_size", "2",
+        ]
+    if low_memory or scale != 1:
+        dpi = HIGHRES_DPI_LOW_MEMORY if low_memory else HIGHRES_DPI
+        cmd += ["--highres_image_dpi", str(max(1, round(dpi * scale)))]
+    if pages:
+        cmd += ["--page_range", f"{pages[0]}-{pages[1]}"]  # separators keep the PDF's page numbers
+    return cmd
+
+
+def join_parts(parts: list[tuple[str, dict]]) -> tuple[str, dict]:
+    """The markdown and metadata of a paper converted in parts, in page order."""
+    text = "\n\n".join(md.strip("\n") for md, _ in parts) + "\n"
+    stats = [page for _, meta in parts for page in (meta.get("page_stats") or [])]
+    return text, {"page_stats": stats}
+
+
+def convert_in_parts(key: str, pdf: Path, pages: int, scale: float, work: Path, output_dir: Path,
+                     run, part_pages: int = PART_PAGES) -> str:
+    """Convert one PDF part by part into output_dir/{key}/; returns "" or why it failed.
+
+    `run(cmd, note)` runs marker and returns a memguard.Result. A part the guard
+    stopped is halved and tried again; the parts already done are kept."""
+    stage = work / key
+    stage.mkdir(parents=True, exist_ok=True)
+    link = stage / f"{key}.pdf"
+    if not link.exists():
+        link.symlink_to(pdf.resolve())
+    todo, done = page_parts(pages, part_pages), []
+    while todo:
+        first, last = todo.pop(0)
+        out = work / f"{key}_{first}"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        note = f"{key} pp. {first + 1}-{last + 1} of {pages}"
+        print(f"  {note}")
+        result = run(marker_command(stage, out, low_memory=True, scale=scale, pages=(first, last)), note)
+        md, meta = out / key / f"{key}.md", out / key / f"{key}_meta.json"
+        if result.stopped:
+            size = last - first + 1
+            if size // 2 < MIN_PART_PAGES:
+                return f"pp. {first + 1}-{last + 1} stopped ({result.stopped})"
+            print(f"  ! {note} stopped ({result.stopped}); trying it in halves")
+            half = first + size // 2
+            todo[:0] = [(first, half - 1), (half, last)]
+            continue
+        if not md.exists():
+            return f"pp. {first + 1}-{last + 1}: no marker output (exit {result.returncode})"
+        done.append((md.read_text(encoding="utf-8"),
+                     json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}))
+    text, meta = join_parts(done)
+    (output_dir / key).mkdir(parents=True, exist_ok=True)
+    (output_dir / key / f"{key}.md").write_text(text, encoding="utf-8")
+    (output_dir / key / f"{key}_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return ""
 
 
 def vision_flagged(entry: dict) -> bool:
@@ -221,9 +339,11 @@ def main() -> int:
     ap.add_argument("--keep-stage", action="store_true",
                     help="Don't delete the temp staging/output dirs after run.")
     ap.add_argument("--low-memory", action="store_true",
-                    help="Small model batch sizes and a lower high-res render DPI, for "
-                         "long or image-heavy PDFs on a 16 GB machine (default settings "
-                         "reached 20 GB RSS and thrashed swap on a 512-page thesis).")
+                    help="Small model batch sizes and a lower high-res render DPI for "
+                         "the whole run. Long and oversized PDFs get them anyway.")
+    ap.add_argument("--memory-limit", type=float, metavar="GB",
+                    help="Stop a marker run whose processes' footprint passes this "
+                         "(default: the machine's RAM; 0 for no limit).")
     ap.add_argument("--supplementary", action="store_true",
                     help="Convert supplementary/{parent}-{name}.pdf into "
                          "markdown/supplementary/; record on the parent's "
@@ -290,58 +410,73 @@ def main() -> int:
     stage_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    for k in candidates:
-        try:
-            (stage_dir / f"{k}.pdf").symlink_to((src_dir / f"{k}.pdf").resolve())
-        except FileExistsError:
-            pass
-
-    cmd = [
-        marker_bin(), str(stage_dir),
-        "--output_dir", str(output_dir),
-        "--workers", str(args.workers),
-        "--output_format", "markdown",
-        "--paginate_output",                 # page separators, turned into page markers
-        "--disable_image_extraction",
-        "--disable_ocr_math",
-        "--lowres_image_dpi", "72",
-        "--max_tasks_per_worker", "25",
-    ]
-    if not args.ocr:
-        cmd.append("--disable_ocr")
-    if args.low_memory:
-        cmd += [
-            "--layout_batch_size", "2",
-            "--detection_batch_size", "2",
-            "--recognition_batch_size", "8",
-            "--table_rec_batch_size", "2",
-            "--ocr_error_batch_size", "2",
-            "--highres_image_dpi", "120",
-        ]
-
     env = {**os.environ}
     if default_torch_device() and "TORCH_DEVICE" not in env:
         env["TORCH_DEVICE"] = default_torch_device()
+    limit = None
+    if memguard.supported() and args.memory_limit != 0:
+        limit = int(args.memory_limit * memguard.GB) if args.memory_limit else memguard.total_memory()
 
-    print(f"Command: {' '.join(cmd)}")
+    # Ordinary papers go through together; a long or oversized one goes alone, in parts.
+    shapes = {k: pdf_shape(src_dir / f"{k}.pdf") for k in candidates}
+    alone = [k for k in candidates if shapes[k][0] > PART_PAGES or dpi_scale(shapes[k][1]) != 1]
+    if args.ocr:
+        alone = []  # OCR reads the page images: leave their resolution and the run as asked
+    batch = [k for k in candidates if k not in alone]
+    for k in batch:
+        (stage_dir / f"{k}.pdf").symlink_to((src_dir / f"{k}.pdf").resolve())
+
     print(f"Stage:   {stage_dir}")
     print(f"Output:  {output_dir}")
+    print(f"Memory:  {f'stopped over {limit / memguard.GB:.0f} GB' if limit else 'not limited'}"
+          f"{'' if memguard.supported() else ' (cannot be measured on this system)'}")
+    for k in alone:
+        pages, side = shapes[k]
+        print(f"  {k}: {pages} pages, long side {side:.0f} pt -> "
+              f"{len(page_parts(pages, PART_PAGES))} part(s), DPI x {dpi_scale(side):.2f}")
     print()
     started = time.time()
+    n_ok = n_err = returncode = 0
+
+    def run(cmd: list[str], note: str) -> memguard.Result:
+        return _run_marker_streaming(cmd, env, job_note=note, limit=limit)
+
+    def finish(keys: list[str]) -> None:
+        """Move finished papers into markdown/ now, so a later failure cannot lose them."""
+        nonlocal n_ok, n_err
+        ok, err = post_process_outputs(keys, output_dir, manifest, args.ocr,
+                                       supplementary=args.supplementary)
+        n_ok, n_err = n_ok + ok, n_err + err
+        manifest_commit(manifest)
+
     set_progress("marker", 0, len(candidates), note=f"{len(candidates)} pdfs")
     try:
-        returncode = _run_marker_streaming(cmd, env, job_note=f"{len(candidates)} pdfs")
+        if batch:
+            cmd = marker_command(stage_dir, output_dir, workers=args.workers, ocr=args.ocr,
+                                 low_memory=args.low_memory)
+            print(f"Command: {' '.join(cmd)}\n")
+            result = run(cmd, f"{len(batch)} pdfs")
+            if result.stopped and not args.ocr:
+                left = [k for k in batch if not (output_dir / k / f"{k}.md").exists()]
+                print(f"\n! batch stopped ({result.stopped}); {len(batch) - len(left)} paper(s) kept, "
+                      f"{len(left)} to run one at a time")
+                batch, alone = [k for k in batch if k not in left], left + alone
+            elif result.returncode != 0:
+                returncode = result.returncode
+                print(f"\nWARNING: marker exited with code {returncode}"
+                      f"{f' ({result.stopped})' if result.stopped else ''} — partial outputs may exist")
+            finish(batch)
+        for k in alone:
+            pages, side = shapes[k]
+            why = convert_in_parts(k, src_dir / f"{k}.pdf", pages, dpi_scale(side),
+                                   output_dir / "_parts", output_dir, run)
+            if why:
+                returncode = returncode or 1
+                print(f"  ! {k}: {why}")
+            finish([k])
     finally:
         clear_progress()
     elapsed = time.time() - started
-
-    if returncode != 0:
-        print(f"\nWARNING: marker exited with code {returncode} — partial outputs may exist")
-
-    # Post-process all keys, even if marker partial-failed (some may have completed)
-    n_ok, n_err = post_process_outputs(candidates, output_dir, manifest, args.ocr,
-                                       supplementary=args.supplementary)
-    manifest_commit(manifest)
 
     print()
     print(f"Done in {elapsed/60:.1f} min  →  ok={n_ok}  err={n_err}")
