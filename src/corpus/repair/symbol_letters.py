@@ -115,8 +115,11 @@ TABLE: dict[tuple[str, str], str] = {
 # Found by `corpus qc font-glyphs --all` on 2026-12-26, each read off a crop in context.
 TABLE.update({
     ("AdvEls-ent2", "w"): "†",
+    ("AdvMT_SY", "0"): "′",
     ("AdvEls-ent4", "o"): "<",
     ("AdvGreekM", "m"): "µ",
+    ("AdvPS3F4C13", "D"): "Δ",
+    ("AdvPSMP10", "p"): "π",
     ("AdvMPi-One", "m"): "µ",
     ("AdvMT_SY", "ÿ"): "−", ("AdvMT_SY", '\x86'): ")",
     ("AdvMacMthIt", "@"): "∂",
@@ -130,7 +133,8 @@ TABLE.update({
     ("AdvP0004", "T"): "±",
     ("AdvP3D3256", "6"): "±",
     ("AdvP3EAA99", "d"): "δ", ("AdvP3EAA99", "s"): "σ",
-    ("AdvP3F4C13", "s"): "σ",
+    ("AdvGreekM", "s"): "σ",
+    ("AdvP3F4C13", "s"): "σ", ("AdvP3F4C13", "c"): "χ",
     ("AdvP414BFB", "2"): "−",
     ("AdvP42B8DE", "%"): "≪",
     ("AdvP44E6F4", "g"): "∑",
@@ -181,9 +185,10 @@ TABLE.update({
     ("SimHei", "ü"): "—",
     ("SimSun", "ü"): "–",
     ("SpecialSortsFont", "m"): "µ", ("SpecialSortsFont", "["): "<",
+    ("SpecialSortsFont", "]"): ">", ("SpecialSortsFont", "?"): "≥",
     ("Symbol", "s"): "σ", ("Symbol", "æ"): "—",
     ("SymbolBS", "s"): "σ",
-    ("SymbolMT", "d"): "δ", ("SymbolMT", "s"): "σ",
+    ("SymbolMT", "d"): "δ", ("SymbolMT", "s"): "σ", ("SymbolMT", "\uf073"): "σ",
     ("TeX_CM_Maths_Symbols", "¼"): "=", ("TeX_CM_Maths_Symbols", "!"): "→",
     ("Texmathb", ":"): ".",
     ("Universal-GreekwithMathPi", "."): ">", ("Universal-GreekwithMathPi", ","): "<",
@@ -196,7 +201,15 @@ TABLE = {k: v for k, v in TABLE.items() if v}
 REVIEWED: set[tuple[str, str]] = {
     (font, digit) for digit in "13"                       # "1 3" at the foot of Springer pages, its imprint
     for font in ("AdvSPRING-R", "Springnew", "Springnew-Regular", "Springnew-Regular2", "Springnew-Regular3")
-} | {("AdvP4C4E51", ":"),        # a decimal point in some papers, the dot between authors in Springer's
+} | {("Times-Italic", "f"),        # an italic f, a panel letter (kusuhashi2013z)
+     ("SymbolMT", "\uf020"),     # a space (riding2010z)
+     ("Helvetica-Oblique", "3"), ("Helvetica-Oblique", "0"), ("Helvetica-Oblique", "S"),   # OCR of a figure (longwell1949a)
+     ("AdvPi3", "3"),            # a mark in the publisher's line (hampe2005z)
+     ("Helvetica-BoldOblique", "o"),   # a punch hole read as a letter (etayo-serna1964z)
+     ("Consolas-Italic", "X"),    # OCR of map lettering (bohannon1983a)
+     ("RyuminPr6-Light", "＞"),   # a full-width > (shigeta2018z)
+     ("CourierNew", "W"), ("CourierNew", "v"), ("CourierNewPS-ItalicMT", ")"),   # a scan's OCR layer, not a symbol font
+     ("AdvP4C4E51", ":"),        # a decimal point in some papers, the dot between authors in Springer's
 }
 
 # A glyph drawn as a minus is also the dash of a range ("350–400 m", "SM2/1–71") and
