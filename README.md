@@ -111,6 +111,7 @@ for its options. Each command is a script in `scripts/`, and
 | `corpus manifest stubs` | list held stub keys that a bib key without a PDF now names |
 | `corpus status` | held / converted / indexed / missing counts (--missing lists, --markdown as a file) |
 | `corpus annotate` | tag manifest entries (Closed access, In book, ...), by key or from the missing list |
+| `corpus books` | books held in print or as files: add, link papers, find a paper in one |
 
 ### Fetch papers
 

@@ -40,6 +40,7 @@ def _find_root() -> Path:
 ROOT = _find_root()
 
 MANIFEST = ROOT / "manifest.json"
+BOOKS = ROOT / "books.json"            # physical books held (corpus.books)
 PDF_DIR = ROOT / "pdfs"
 MD_DIR = ROOT / "markdown"
 SUPP_PDF_DIR = ROOT / "supplementary"

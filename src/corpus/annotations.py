@@ -181,7 +181,7 @@ def _venue(entry: dict) -> str:
     return NO_VENUE
 
 
-def line(key: str, entry: dict) -> str:
+def line(key: str, entry: dict, shelf: str = "") -> str:
     cit = entry.get("citation") or {}
     prefix = "".join(f"({t}) " for t in tags(entry))
     cited = ", ".join(entry.get("genera") or [])
@@ -198,10 +198,19 @@ def line(key: str, entry: dict) -> str:
            + (f"[doi:{doi}](https://doi.org/{doi})" if doi else "(no DOI)"))
     if n := note(entry):
         out += f" — {n}"
+    if shelf:                       # corpus.books.shelf_note(); after the citation, so tags round-trip
+        out += f" — {shelf}"
     return out
 
 
-def render(manifest: dict, keys: list[str], *, scope: str = "") -> str:
+def _shelf(books: dict | None, key: str, entry: dict) -> str:
+    if not books:
+        return ""
+    from corpus.books import shelf_note
+    return shelf_note(books, key, entry)
+
+
+def render(manifest: dict, keys: list[str], *, scope: str = "", books: dict | None = None) -> str:
     """The missing list for `keys`: by decade, newest first, then by venue,
     largest first, with the record of each key's tags at the end."""
     with_doi = sum(1 for k in keys if manifest[k].get("doi"))
@@ -230,7 +239,8 @@ def render(manifest: dict, keys: list[str], *, scope: str = "") -> str:
                        key=lambda v: (-len(by_venue[v]), v.lower(), v))
         for venue in named + unnamed:
             ks = sorted(by_venue[venue], key=lambda k: (-(manifest[k].get("year") or 0), k))
-            out += [f"### {venue} ({len(ks)})", ""] + [line(k, manifest[k]) for k in ks] + [""]
+            out += [f"### {venue} ({len(ks)})", ""] + [line(k, manifest[k], _shelf(books, k, manifest[k]))
+                                                    for k in ks] + [""]
     record = {k: tags(manifest[k]) for k in sorted(keys) if tags(manifest[k])}
     out.append("<!-- corpus annotate: tags as written "
                + json.dumps(record, ensure_ascii=False, sort_keys=True) + " -->")
